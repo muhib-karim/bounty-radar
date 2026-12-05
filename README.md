@@ -1,6 +1,20 @@
 <p align="center">
-  <img src="docs/banner.svg" alt="Bounty Radar banner" width="100%">
+  <img src="docs/assets/brand/banner.png" alt="Bounty Radar banner" width="100%">
 </p>
+
+<!-- vet-brand-kit:start -->
+<p align="center">
+  <img src="docs/assets/brand/logo.svg" alt="Bounty Radar logo" width="60" height="60">
+</p>
+
+<p align="center">
+  <a href="https://muhib-karim.github.io/bounty-radar/"><img src="docs/assets/brand/btn-site.svg" alt="Live Bounty Feed"></a>
+  <a href="#quickstart"><img src="docs/assets/brand/btn-quickstart.svg" alt="Quickstart"></a>
+  <a href="#architecture"><img src="docs/assets/brand/btn-architecture.svg" alt="Architecture"></a>
+  <a href="SECURITY.md"><img src="docs/assets/brand/btn-security.svg" alt="Security"></a>
+</p>
+<!-- vet-brand-kit:end -->
+
 
 <p align="center"><b>Sweep, verify and rank open-source bounties, jobs and challenges.</b></p>
 
@@ -10,6 +24,13 @@
   <img alt="Node.js 20 or newer" src="https://img.shields.io/badge/node-%3E%3D20-339933">
   <a href="https://muhib-karim.github.io/bounty-radar/"><img alt="Live board" src="https://img.shields.io/badge/live-board-2ea44f"></a>
 </p>
+
+
+<!-- vet-poster:start -->
+<p align="center">
+  <img src="docs/assets/brand/poster.png" alt="Bounty Radar architecture overview" width="100%">
+</p>
+<!-- vet-poster:end -->
 
 ## What it is
 

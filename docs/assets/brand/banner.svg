@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-label="Bounty Radar: Daily sweep of live, payable open-source bounties with repo-liveness checks, spam filtering, MCP, and Worker API.">
+  <rect width="1280" height="360" rx="10" fill="#F6F4EE"/>
+  <rect x="0" y="0" width="14" height="360" fill="#B45309"/>
+  <text x="64" y="106" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="44" font-weight="700" fill="#15181C">Bounty Radar</text>
+  <text x="64" y="156" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="400" fill="#4B5563">Daily sweep of live, payable open-source bounties with repo-</text>
+  <text x="64" y="188" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="400" fill="#B45309">liveness checks, spam filtering, MCP, and Worker API.</text>
+  
+  <g transform="translate(64, 244)">
+    <rect x="0" y="0" width="276" height="74" rx="6" fill="#EAE5DA"/>
+    <text x="18" y="33" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="700" fill="#15181C">Daily Sweep</text>
+    <text x="18" y="56" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="400" fill="#4B5563">Algora, Opire, and GitHub issues</text>
+  </g>
+  <g transform="translate(358, 244)">
+    <rect x="0" y="0" width="276" height="74" rx="6" fill="#EAE5DA"/>
+    <text x="18" y="33" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="700" fill="#15181C">Spam Filtered</text>
+    <text x="18" y="56" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="400" fill="#4B5563">Liveness and payout verification</text>
+  </g>
+  <g transform="translate(652, 244)">
+    <rect x="0" y="0" width="276" height="74" rx="6" fill="#EAE5DA"/>
+    <text x="18" y="33" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="700" fill="#15181C">HTML/RSS/MCP</text>
+    <text x="18" y="56" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="400" fill="#4B5563">Static site, Worker API, AI</text>
+  </g>
+  <g transform="translate(1000, 76) scale(0.82)">
+    
+        <rect x="0" y="0" width="256" height="256" rx="12" fill="#15181C"/>
+        <circle cx="128" cy="128" r="76" fill="none" stroke="#B45309" stroke-width="18"/>
+        <circle cx="128" cy="128" r="36" fill="none" stroke="#0F766E" stroke-width="16"/>
+        <circle cx="128" cy="128" r="12" fill="#F6F4EE"/>
+  </g>
+</svg>
