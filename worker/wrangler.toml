@@ -1,0 +1,18 @@
+name = "bounty-radar-api"
+main = "src/index.js"
+compatibility_date = "2026-09-01"
+
+[[kv_namespaces]]
+binding = "KEYS"
+id = "22e476a2c66646f39f889876f22909c4"
+
+[[kv_namespaces]]
+binding = "SNAPSHOTS"
+id = "fcbe8f72016c4f548fb9ab219f2fb7e0"
+
+[vars]
+FEED_URL = "https://muhib-karim.github.io/bounty-radar/bounties.json"
+CACHE_TTL_MS = "600000"
+FREE_DAILY_LIMIT = "100"
+REPO = "muhib-karim/bounty-radar"
+SITE_URL = "https://muhib-karim.github.io/bounty-radar/"

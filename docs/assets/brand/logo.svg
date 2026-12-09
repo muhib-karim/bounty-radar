@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Bounty Radar logo">
+
+        <rect x="0" y="0" width="256" height="256" rx="12" fill="#15181C"/>
+        <circle cx="128" cy="128" r="76" fill="none" stroke="#B45309" stroke-width="18"/>
+        <circle cx="128" cy="128" r="36" fill="none" stroke="#0F766E" stroke-width="16"/>
+        <circle cx="128" cy="128" r="12" fill="#F6F4EE"/>
+</svg>

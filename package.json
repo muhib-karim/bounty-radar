@@ -1,0 +1,25 @@
+{
+  "name": "bounty-radar",
+  "version": "1.0.0",
+  "description": "Daily sweep of real, live, payable open-source bounties across Algora, Opire and GitHub labels — with repo-liveness verification and spam filtering.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "radar": "node radar.mjs",
+    "radar:json": "node radar.mjs --json",
+    "radar:digest": "node radar.mjs --out digest.md",
+    "preflight": "node preflight.mjs",
+    "build:banner": "node build-social-banner.mjs",
+    "test": "node --test",
+    "lint": "eslint .",
+    "check": "node --check radar.mjs && node --check mcp-server.mjs && node --check build-site.mjs && node --check notify.mjs && node --check preflight.mjs && node --check hn-monitor.mjs && node --check launch-digest.mjs && node --check build-dashboard.mjs && node --check build-social-banner.mjs && node --check render-chart.mjs && node --check worker/src/index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "globals": "^17.14.0"
+  }
+}
