@@ -15,7 +15,7 @@ const read = (rel) => readFileSync(join(ROOT, rel), "utf8");
 
 // state/ is written by the scheduled workflows (it holds historical PR ids
 // under the old account name); lockfiles and binaries are not prose.
-const SKIP_DIRS = new Set([".git", "node_modules", "state", "site", ".wrangler"]);
+const SKIP_DIRS = new Set([".git", "node_modules", "state", "site", ".wrangler", "target"]);
 const TEXT = /\.(mjs|js|json|md|yml|yaml|toml|svg|txt)$/;
 
 function textFiles(dir = ROOT) {

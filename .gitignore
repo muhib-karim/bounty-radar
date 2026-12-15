@@ -1,4 +1,4 @@
-feed.json
+/feed.json
 site/
 digest-*.md
 hook-test.log
@@ -17,3 +17,10 @@ node_modules/
 .dev.vars
 .env
 .env.*
+
+# Rust native accelerator build artifacts (never commit compiled binaries)
+rust/*/target/
+*.node
+*.so
+*.dylib
+*.dll

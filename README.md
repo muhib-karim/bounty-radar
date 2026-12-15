@@ -277,6 +277,7 @@ Every environment variable the code reads. None is required for `npm test`.
 | `DIGEST_MAX_AGE_HOURS` | `launch-digest.mjs` | Stop sending digests once the thread is older than this | `36` |
 | `DASHBOARD_API_FILE` | `build-dashboard.mjs` | Read `/v1/launch` data from a file instead of the API (testing) | unset |
 | `SOCIAL_BANNER_FEED_URL` | `build-social-banner.mjs` | Feed used for the numbers on the social banner | the published `bounties.json` |
+| `BOUNTY_RADAR_FORCE_JS` | `lib/accel.mjs` | Set to `1` to bypass the optional Rust N-API accelerator and run pure-Node fallback | unset (auto-detect native addon) |
 
 ### GitHub Actions
 
@@ -302,6 +303,28 @@ Set in `worker/wrangler.toml` (`[vars]`, bindings) or with `wrangler secret put`
 
 `wrangler.toml` also declares `REPO`; the Worker does not read it.
 
+## Optional Rust N-API accelerator (`rust/bounty-fast`)
+
+Bounty Radar stays zero-dependency pure Node by default (CI and fresh clones need no build step). For high-volume sweeps and site builds, an optional Rust N-API v3 fat-LTO crate in `rust/bounty-fast` accelerates bulk bounty deduplication, deterministic scoring/ranking, spam/bait filtering, linear HTML-to-plain-text extraction, and UTF-16 HTML/XML 1.0 entity escaping with 100% parity pure-JS fallback (`BOUNTY_RADAR_FORCE_JS=1`).
+
+```bash
+npm run build:rust                # compiles rust/bounty-fast -> rust/bounty-fast/bounty_fast.node
+npm run bench                     # runs benchmarks/bench_rust_accel.mjs (parity verified)
+BOUNTY_RADAR_FORCE_JS=1 npm test  # verifies pure-Node fallback parity
+```
+
+Reproducible benchmark (`node benchmarks/bench_rust_accel.mjs`, Node v22.23.5, `rustc 1.100.1`, fat LTO):
+
+| Workload | JS (median ms) | Rust N-API (median ms) | Speedup |
+| --- | ---: | ---: | ---: |
+| Bulk dedupe+score+rank (10k, legacy O(N^2) vs Rust) | 347.70 | 5.26 | **66.15x** |
+| Bulk dedupe+score+rank (10k, O(N) JS vs Rust) | 8.06 | 5.21 | **1.55x** |
+| Bulk spam+bait filter (20k items) | 9.00 | 8.37 | **1.08x** |
+| HTML entity escape batch (10k strings) | 16.22 | 6.39 | **2.54x** |
+| XML 1.0 RSS escape batch (10k UTF-16 w/ controls+surrogates) | 25.12 | 7.49 | **3.35x** |
+| HTML->plain text (101KB, legacy O(K*N) vs Rust) | 2.80 | 0.19 | **14.45x** |
+| HTML->plain text (101KB, O(N) JS vs Rust) | 0.31 | 0.19 | **1.65x** |
+
 ## Testing and CI
 
 ```bash
@@ -318,6 +341,7 @@ The suite runs offline against fixtures and mocks (`fetch`, Workers KV and the `
 - `test/build-site.test.mjs`: RSS well-formedness with hostile input, stable guids, no site on a failed sweep.
 - `test/notify.test.mjs`: per-channel alert state and the per-message cap.
 - `test/worker-quota.test.mjs`, `test/worker-stripe.test.mjs`, `test/worker-listings.test.mjs`: the Worker, imported directly with an in-memory KV. Each test loads a fresh module instance to stand in for a fresh isolate. The Worker is not run under the Cloudflare runtime in these tests.
+- `test/accel.test.mjs`: native Rust vs pure-JS fallback parity and URL/XSS hardening.
 - `test/repo-hygiene.test.mjs`: guards against drift (stale URLs, unpinned actions, undocumented environment variables, runtime dependencies creeping in).
 
 CI (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `main`:

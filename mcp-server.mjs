@@ -24,6 +24,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { safeHttpUrl } from "./lib/accel.mjs";
 
 if (process.argv.includes("--help") || process.argv.includes("-h")) {
   console.log(`Usage: node mcp-server.mjs [feed.json]
@@ -37,17 +38,20 @@ get_listing, whats_new, get_stats.
   process.exit(0);
 }
 
+const FALLBACK_FEED_URL = "https://muhib-karim.github.io/bounty-radar/bounties.json";
 const DEFAULT_FEED_URL = process.env.BOUNTY_RADAR_FEED
-  ?? "https://muhib-karim.github.io/bounty-radar/bounties.json";
+  ? (safeHttpUrl(process.env.BOUNTY_RADAR_FEED) ?? (() => { throw new Error("BOUNTY_RADAR_FEED must be an http(s) URL"); })())
+  : FALLBACK_FEED_URL;
 
 const FEED_PATH = process.argv[2] ?? null; // local file override
-const CACHE_TTL = Number(process.env.FEED_CACHE_TTL_MS ?? 10 * 60_000);
+const rawTtl = Number(process.env.FEED_CACHE_TTL_MS ?? 10 * 60_000);
+const CACHE_TTL = Number.isFinite(rawTtl) && rawTtl >= 0 ? rawTtl : 10 * 60_000;
 
 // ---------------------------------------------------------------------------
 // Feed loading (cached)
 // ---------------------------------------------------------------------------
 
-let cache = { data: null, at: 0, promise: null };
+let cache = { data: null, byId: null, at: 0, promise: null };
 
 async function loadFeed() {
   if (cache.data && Date.now() - cache.at < CACHE_TTL) return cache.data;
@@ -68,7 +72,9 @@ async function loadFeed() {
 
   try {
     const data = await cache.promise;
-    cache = { data, at: Date.now(), promise: null };
+    const byId = new Map();
+    for (const b of data?.bounties ?? []) byId.set(listingKey(b), b);
+    cache = { data, byId, at: Date.now(), promise: null };
     return data;
   } catch (err) {
     cache.promise = null; // allow retry on next call
@@ -102,35 +108,40 @@ async function searchBounties(args) {
   } = args ?? {};
 
   const feed = await loadFeed();
-  let items = [...(feed.bounties ?? [])];
-
   const minScore = numArg(min_score);
   const minAmount = numArg(min_amount);
   const maxAge = numArg(max_age_days);
-  if (minScore !== null) items = items.filter((b) => (b.score ?? 0) >= minScore);
-  if (minAmount !== null) items = items.filter((b) => (b.amountUsd ?? 0) >= minAmount);
-  if (maxAge !== null) items = items.filter((b) => b.ageDays == null || b.ageDays <= maxAge);
-  if (source) {
-    const wanted = String(source).split(",").map((s) => s.trim()).filter(Boolean);
-    items = items.filter((b) => wanted.includes(b.source));
-  }
-  if (type) {
-    const wanted = String(type).split(",").map((s) => s.trim()).filter(Boolean);
-    items = items.filter((b) => wanted.includes(b.type ?? inferType(b)));
-  }
-  if (escrow_only) {
-    items = items.filter((b) =>
-      b.escrow === "algora-escrow" || b.escrow === "opire-stripe" ||
-      (b.escrow ?? "").startsWith("algora challenge") ||
-      (b.escrow ?? "").startsWith("direct employment"));
-  }
-  if (q) {
-    const needle = String(q).toLowerCase();
-    items = items.filter((b) =>
-      b.title?.toLowerCase().includes(needle) ||
-      b.org?.toLowerCase().includes(needle) ||
-      b.repo?.toLowerCase().includes(needle) ||
-      b.desc?.toLowerCase().includes(needle));
+  const wantedSources = source
+    ? new Set(String(source).split(",").map((s) => s.trim()).filter(Boolean))
+    : null;
+  const wantedTypes = type
+    ? new Set(String(type).split(",").map((s) => s.trim()).filter(Boolean))
+    : null;
+  const needle = q ? String(q).toLowerCase() : null;
+
+  const items = [];
+  for (const b of feed.bounties ?? []) {
+    if (minScore !== null && (b.score ?? 0) < minScore) continue;
+    if (minAmount !== null && (b.amountUsd ?? 0) < minAmount) continue;
+    if (maxAge !== null && b.ageDays != null && b.ageDays > maxAge) continue;
+    if (wantedSources && !wantedSources.has(b.source)) continue;
+    if (wantedTypes && !wantedTypes.has(b.type ?? inferType(b))) continue;
+    if (escrow_only) {
+      const e = b.escrow ?? "";
+      if (e !== "algora-escrow" && e !== "opire-stripe" &&
+          !e.startsWith("algora challenge") && !e.startsWith("direct employment")) {
+        continue;
+      }
+    }
+    if (needle) {
+      const hit =
+        b.title?.toLowerCase().includes(needle) ||
+        b.org?.toLowerCase().includes(needle) ||
+        b.repo?.toLowerCase().includes(needle) ||
+        b.desc?.toLowerCase().includes(needle);
+      if (!hit) continue;
+    }
+    items.push(b);
   }
 
   const cmp = {
@@ -178,7 +189,7 @@ function summarize(b) {
 async function getListing(args) {
   if (!args?.listing_id) throw new Error("listing_id is required");
   const feed = await loadFeed();
-  const b = (feed.bounties ?? []).find((x) => listingKey(x) === args.listing_id);
+  const b = cache.byId?.get(args.listing_id) ?? (feed.bounties ?? []).find((x) => listingKey(x) === args.listing_id);
   if (!b) throw new Error(`listing not found: ${args.listing_id}`);
   return {
     ...summarize(b),
@@ -353,6 +364,7 @@ async function handleMessage(msg) {
   return makeRpcError(id ?? null, -32601, `Method not found: ${method}`);
 }
 
+const MAX_BUFFER_CHARS = 2 * 1024 * 1024;
 let buffer = "";
 let pending = 0;
 let stdinEnded = false;
@@ -362,11 +374,17 @@ function maybeExit() {
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => {
   buffer += chunk;
+  if (buffer.length > MAX_BUFFER_CHARS && !buffer.includes("\n")) {
+    buffer = "";
+    process.stdout.write(makeRpcError(null, -32700, "Message exceeds maximum line length") + "\n");
+    return;
+  }
+  let start = 0;
   let idx;
   // MCP stdio uses newline-delimited JSON messages.
-  while ((idx = buffer.indexOf("\n")) !== -1) {
-    const line = buffer.slice(0, idx).trim();
-    buffer = buffer.slice(idx + 1);
+  while ((idx = buffer.indexOf("\n", start)) !== -1) {
+    const line = buffer.slice(start, idx).trim();
+    start = idx + 1;
     if (!line) continue;
     pending++;
     (async () => {
@@ -382,6 +400,7 @@ process.stdin.on("data", (chunk) => {
       }
     })();
   }
+  if (start > 0) buffer = buffer.slice(start);
 });
 process.stdin.on("end", () => {
   stdinEnded = true;
