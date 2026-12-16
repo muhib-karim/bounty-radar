@@ -12,16 +12,17 @@
  * Usage: node build-dashboard.mjs [out.svg] [--state state/hn-monitor.json]
  * Env:   HN_ITEM_ID (footer thread ref), LAUNCH_API_URL, DASHBOARD_API_FILE (test override)
  */
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
+import { escapeXml, safeHttpUrl, writeAtomicSync } from "./lib/accel.mjs";
 
 const args = process.argv.slice(2);
 const flagVal = (f) => { const i = args.indexOf(`--${f}`); return i !== -1 ? args[i + 1] : undefined; };
 const outPath = args.find((a) => !a.startsWith("--")) ?? "site/dashboard.svg";
 const statePath = flagVal("state") ?? "state/hn-monitor.json";
-const API_BASE = process.env.LAUNCH_API_URL ?? "https://bounty-radar-api.ai-dev-2024.workers.dev";
+const DEFAULT_API_BASE = "https://bounty-radar-api.ai-dev-2024.workers.dev";
+const API_BASE = safeHttpUrl(process.env.LAUNCH_API_URL) ?? DEFAULT_API_BASE;
 
-const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const esc = (s) => escapeXml(s);
 
 // --- data --------------------------------------------------------------------
 
@@ -49,7 +50,7 @@ try {
       })();
   apiDays = JSON.parse(raw)?.data?.api?.requests_by_day ?? {};
 } catch (e) {
-  apiNote = `API traffic unavailable (${esc(e.message)})`;
+  apiNote = `API traffic unavailable (${e.message})`;
 }
 
 const starSamples = samples.filter((s) => s.stars != null);
@@ -127,7 +128,8 @@ const days = Object.entries(apiDays).sort(([a], [b]) => a.localeCompare(b))
 const totalReq = days.reduce((s, d) => s + d.n, 0);
 const todayStr = new Date().toISOString().slice(0, 10);
 const todayReq = days.find((d) => d.day === todayStr)?.n ?? 0;
-const hnId = process.env.HN_ITEM_ID ?? "";
+const rawHnId = String(process.env.HN_ITEM_ID ?? "").trim();
+const hnId = /^\d+$/.test(rawHnId) ? rawHnId : "";
 
 const p1 = panel(0, "HN thread points", last ? `${last.pts} pts · ${last.comments} comments` : "awaiting launch", "#3fb950",
   (last ? barsOverTime(samples.map((s) => ({ t: s.t, v: s.comments })), { color: "#58a6ff" })
@@ -160,6 +162,5 @@ ${p3}
 </svg>
 `;
 
-if (!existsSync(dirname(outPath))) mkdirSync(dirname(outPath), { recursive: true });
-writeFileSync(outPath, svg, "utf8");
+writeAtomicSync(outPath, svg, "utf8");
 console.error(`[dashboard] wrote ${outPath} (${samples.length} HN samples, ${starSamples.length} star samples, ${days.length} API days)`);

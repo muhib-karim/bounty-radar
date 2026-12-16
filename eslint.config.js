@@ -4,7 +4,7 @@ import js from "@eslint/js";
 import globals from "globals";
 
 export default [
-  { ignores: ["node_modules/", "worker/node_modules/", "**/.wrangler/", "site/"] },
+  { ignores: ["node_modules/", "worker/node_modules/", "**/.wrangler/", "site/", "rust/**/target/"] },
 
   js.configs.recommended,
 
@@ -25,7 +25,7 @@ export default [
 
   // Node scripts, tests and this file.
   {
-    files: ["*.mjs", "*.js", "test/**/*.mjs"],
+    files: ["*.mjs", "*.js", "lib/**/*.mjs", "benchmarks/**/*.mjs", "test/**/*.mjs"],
     languageOptions: { globals: globals.node },
   },
 

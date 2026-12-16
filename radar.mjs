@@ -28,9 +28,21 @@
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { writeFileSync, readFileSync, mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  isSpam as accelIsSpam,
+  isBaitTitle as accelIsBaitTitle,
+  titleAmountUsd as accelTitleAmountUsd,
+  htmlToPlainText as accelHtmlToPlainText,
+  scoreBounty as accelScoreBounty,
+  rankBounties as accelRankBounties,
+  dedupeCandidates as accelDedupeCandidates,
+  dedupeAndRankBounties as accelDedupeAndRankBounties,
+  filterSpamBatch as accelFilterSpamBatch,
+  writeAtomicSync,
+} from "./lib/accel.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -58,17 +70,6 @@ const ALGORA_ORGS = [
 /** Orgs whose /jobs pages we check for full-time & contract OSS roles. */
 const ALGORA_JOBS_ORGS = [...new Set([...ALGORA_ORGS, "antinomyhq", "forgecode", "i-am-bee", "blitz-js"])];
 
-/**
- * Known spam patterns for GitHub bounty-labeled issues. These repos/orgs mass-
- * produce fake "[Bounty: $X]" issues with no escrow behind them. Escrow-less
- * listings are excluded because there is no guarantee of payment.
- */
-const SPAM_PATTERNS = [
-  /bounty[-_]?plaza/i,
-  /bug[-_]?bounty(?!-platforms)/i,
-  /oss-hunter/i,
-  /misakanet/i,
-];
 
 const GITHUB_BOUNTY_LABELS = ["💰 bounty", "💎 bounty", "bounty", "💵 bounty"];
 
@@ -127,30 +128,42 @@ async function fetchWithTimeout(url, ms, init = {}) {
 const GH_ENV = { ...process.env, NO_COLOR: "1", CLICOLOR_FORCE: "0" };
 delete GH_ENV.GH_FORCE_TTY;
 
-/** Why the most recent `gh` call failed, for the per-source error report. */
-let lastGhError = null;
-
-/** Run `gh` and return parsed JSON, or null on failure (the reason is kept in lastGhError). */
-async function gh(args, timeoutMs = GITHUB_TIMEOUT_MS) {
-  let stdout;
-  try {
-    ({ stdout } = await execFileAsync("gh", args, { timeout: timeoutMs, env: GH_ENV }));
-  } catch (err) {
-    lastGhError = err.code === "ENOENT"
-      ? "the GitHub CLI (gh) is not installed or not on PATH"
-      : String(err.stderr || err.message).trim().split("\n")[0].slice(0, 200);
-    return null;
-  }
-  try {
-    return JSON.parse(stdout);
-  } catch {
-    lastGhError = "gh returned output that is not JSON";
-    return null;
-  }
+/**
+ * Create an isolated `gh` runner with its own error slot so concurrent
+ * source sweeps in Promise.all never race on a shared error variable.
+ */
+function createGhRunner(ghImpl = null) {
+  let lastError = null;
+  const run = ghImpl
+    ? async (args, timeoutMs = GITHUB_TIMEOUT_MS) => {
+        lastError = null;
+        return ghImpl(args, timeoutMs);
+      }
+    : async (args, timeoutMs = GITHUB_TIMEOUT_MS) => {
+        lastError = null;
+        let stdout;
+        try {
+          ({ stdout } = await execFileAsync("gh", args, { timeout: timeoutMs, env: GH_ENV }));
+        } catch (err) {
+          lastError = err.code === "ENOENT"
+            ? "the GitHub CLI (gh) is not installed or not on PATH"
+            : String(err.stderr || err.message).trim().split("\n")[0].slice(0, 200);
+          return null;
+        }
+        try {
+          return JSON.parse(stdout);
+        } catch {
+          lastError = "gh returned output that is not JSON";
+          return null;
+        }
+      };
+  run.lastError = () => lastError;
+  return run;
 }
 
-/** Message for a failed gh search, with the underlying reason when gh() recorded one. */
-const ghFailed = () => `gh search failed: ${lastGhError ?? "no result (is the GitHub CLI installed and authenticated?)"}`;
+/** Message for a failed gh search, reading the runner's isolated error slot. */
+const ghFailed = (ghRunner) =>
+  `gh search failed: ${ghRunner?.lastError?.() ?? "no result (is the GitHub CLI installed and authenticated?)"}`;
 
 /** Tally of a source's requests, so "nothing answered" can be told from "nothing listed". */
 function attempts() {
@@ -169,19 +182,17 @@ function attempts() {
 const daysAgo = (iso) => (Date.now() - new Date(iso).getTime()) / 86_400_000;
 
 export function isSpam(owner, repo, title) {
-  const hay = `${owner}/${repo} ${title}`;
-  return SPAM_PATTERNS.some((re) => re.test(hay));
+  return accelIsSpam(owner, repo, title);
 }
 
 /** First "$1,234"-style amount in a title, as a number, or null. */
 export function titleAmountUsd(title) {
-  const m = String(title).match(/\$(\d[\d,]*)/);
-  return m ? Number(m[1].replace(/,/g, "")) : null;
+  return accelTitleAmountUsd(title);
 }
 
 /** Mass-produced fake bounties use a copy-pasted "[Bounty: $X]" / "[Bounty]" title prefix. */
 export function isBaitTitle(title) {
-  return /^\s*\[\s*bounty\s*[:\]]/i.test(title);
+  return accelIsBaitTitle(title);
 }
 
 /** Drop listings older than maxAge days; listings with unknown age are kept. */
@@ -189,11 +200,24 @@ export function filterByMaxAge(candidates, maxAge) {
   return candidates.filter((c) => maxAge == null || c.ageDays == null || c.ageDays <= maxAge);
 }
 
+/** Deduplicate candidates in O(N), keeping first-seen order and highest amountUsd. */
+export function dedupeCandidates(candidates) {
+  return accelDedupeCandidates(candidates);
+}
+
 /** Rank by score (desc), then amount (desc). Returns new objects with `score` set. */
 export function rankBounties(bounties) {
-  return bounties
-    .map((b) => ({ ...b, score: scoreBounty(b) }))
-    .sort((a, b) => b.score - a.score || (b.amountUsd ?? 0) - (a.amountUsd ?? 0));
+  return accelRankBounties(bounties);
+}
+
+/** Deduplicate, score and rank in a single pass. */
+export function dedupeAndRankBounties(bounties) {
+  return accelDedupeAndRankBounties(bounties);
+}
+
+/** Filter out spam (and optionally bait-titled) candidates in bulk. */
+export function filterSpamBatch(candidates, opts) {
+  return accelFilterSpamBatch(candidates, opts);
 }
 
 // ---------------------------------------------------------------------------
@@ -226,60 +250,12 @@ export function parseAlgoraText(text) {
   return results;
 }
 
-const HTML_ENTITIES = {
-  "&lbrace;": "{",
-  "&rbrace;": "}",
-  "&amp;": "&",
-  "&#39;": "'",
-  "&apos;": "'",
-  "&quot;": '"',
-};
-
 /**
  * Strip <script>/<style> blocks and HTML tags in one linear pass (no regex
- * tag-sanitization backtracking), then decode common HTML entities once.
+ * backtracking and no O(K*N) per-tag lowercasing), then decode entities once.
  */
-export function htmlToPlainText(html, { collapseBlankLines = false, decodeEntities = false } = {}) {
-  const src = String(html);
-  const out = [];
-  let i = 0;
-  while (i < src.length) {
-    if (src[i] === "<") {
-      const lowerHead = src.slice(i + 1, i + 8).toLowerCase();
-      const closeTag = src.indexOf(">", i + 1);
-      if (closeTag === -1) {
-        out.push(src.slice(i));
-        break;
-      }
-      if (lowerHead.startsWith("script") && (src[i + 7] === ">" || /\s/.test(src[i + 7] || ""))) {
-        const end = src.toLowerCase().indexOf("</script", closeTag + 1);
-        const endGt = end === -1 ? -1 : src.indexOf(">", end + 8);
-        i = endGt === -1 ? src.length : endGt + 1;
-        out.push("\n");
-        continue;
-      }
-      if (lowerHead.startsWith("style") && (src[i + 6] === ">" || /\s/.test(src[i + 6] || ""))) {
-        const end = src.toLowerCase().indexOf("</style", closeTag + 1);
-        const endGt = end === -1 ? -1 : src.indexOf(">", end + 7);
-        i = endGt === -1 ? src.length : endGt + 1;
-        out.push("\n");
-        continue;
-      }
-      i = closeTag + 1;
-      out.push("\n");
-      continue;
-    }
-    out.push(src[i]);
-    i++;
-  }
-  let text = out.join("");
-  if (decodeEntities) {
-    text = text.replace(/&(?:lbrace|rbrace|amp|#39|apos|quot);/g, (m) => HTML_ENTITIES[m] ?? m);
-  }
-  if (collapseBlankLines) {
-    text = text.replace(/\n{2,}/g, "\n");
-  }
-  return text;
+export function htmlToPlainText(html, opts = {}) {
+  return accelHtmlToPlainText(html, opts);
 }
 
 async function sweepAlgora({ fetch }) {
@@ -437,7 +413,7 @@ async function sweepAlgoraMentions({ gh }) {
     ],
     GITHUB_TIMEOUT_MS,
   );
-  if (!Array.isArray(issues)) throw new Error(ghFailed());
+  if (!Array.isArray(issues)) throw new Error(ghFailed(gh));
   for (const it of issues) {
     const [owner, repo] = it.repository.nameWithOwner.split("/");
     if (isSpam(owner, repo, it.title)) continue;
@@ -484,7 +460,7 @@ async function sweepOpire({ gh }) {
     ],
     GITHUB_TIMEOUT_MS,
   );
-  if (!Array.isArray(issues)) throw new Error(ghFailed());
+  if (!Array.isArray(issues)) throw new Error(ghFailed(gh));
 
   for (const it of issues) {
     const [owner, repo] = it.repository.nameWithOwner.split("/");
@@ -527,7 +503,7 @@ async function sweepGithubLabels({ gh }) {
       ],
       GITHUB_TIMEOUT_MS,
     );
-    if (!Array.isArray(issues)) { outcome.fail(ghFailed()); continue; }
+    if (!Array.isArray(issues)) { outcome.fail(ghFailed(gh)); continue; }
     outcome.ok();
     for (const it of issues) {
       const [owner, repo] = it.repository.nameWithOwner.split("/");
@@ -581,10 +557,11 @@ export const SOURCES = [
  * GitHub CLI (`gh(args, timeoutMs)` resolving to parsed JSON or null).
  */
 export async function sweepSources(deps = {}) {
-  const d = { fetch: fetchWithTimeout, gh, ...deps };
+  const fetchImpl = deps.fetch ?? fetchWithTimeout;
   return Promise.all(SOURCES.map(async ({ name, sweep }) => {
+    const sourceDeps = { ...deps, fetch: fetchImpl, gh: createGhRunner(deps.gh ?? null) };
     try {
-      return { name, ok: true, items: await sweep(d), error: null };
+      return { name, ok: true, items: await sweep(sourceDeps), error: null };
     } catch (err) {
       return { name, ok: false, items: [], error: err?.message ?? String(err) };
     }
@@ -611,28 +588,25 @@ export function sweepIsUnpublishable(results, listings) {
 // ---------------------------------------------------------------------------
 
 async function verifyCandidates(candidates, { gh }) {
+  // O(N) dedup (Rust-accelerated when available) before making any GitHub API calls.
+  const unique = dedupeCandidates(candidates);
   const verified = [];
-  const seen = new Set();
+  const repoCache = new Map();
 
-  for (const c of candidates) {
-    // Jobs/challenges have no issue number — dedupe on org + title instead.
-    const key = c.issue != null ? `${c.org}/${c.repo}#${c.issue}` : `${c.org}/${c.source}:${c.title}`;
-    if (seen.has(key)) {
-      // merge duplicates, keeping the highest amount seen
-      const existing = verified.find((v) => (v.issue != null ? `${v.org}/${v.repo}#${v.issue}` : `${v.org}/${v.source}:${v.title}`) === key);
-      if (existing && c.amountUsd && (!existing.amountUsd || c.amountUsd > existing.amountUsd)) {
-        existing.amountUsd = c.amountUsd;
-      }
-      continue;
-    }
-    seen.add(key);
-
+  for (const c of unique) {
     // Jobs & challenges have no GitHub issue to verify — pass through.
     if (c.noIssue) { verified.push({ ...c, repoPushedDaysAgo: null }); continue; }
 
-    // 1. Repo must exist, not be a fork, and be recently pushed.
-    const repoInfo = await gh(["api", `repos/${c.org}/${c.repo}`, "--jq",
-      "{pushed_at: .pushed_at, archived: .archived, fork: .fork}"]);
+    // 1. Repo must exist, not be a fork, and be recently pushed (cached per sweep).
+    const repoSlug = `${c.org}/${c.repo}`;
+    let repoInfo;
+    if (repoCache.has(repoSlug)) {
+      repoInfo = repoCache.get(repoSlug);
+    } else {
+      repoInfo = await gh(["api", `repos/${repoSlug}`, "--jq",
+        "{pushed_at: .pushed_at, archived: .archived, fork: .fork}"]);
+      repoCache.set(repoSlug, repoInfo);
+    }
     if (!repoInfo || repoInfo.archived) continue; // repo gone or archived → unpayable
     if (repoInfo.fork && c.source === "github-label") continue; // bounty on a fork is unverifiable
     const repoAgeDays = Math.round(daysAgo(repoInfo.pushed_at));
@@ -662,31 +636,7 @@ async function verifyCandidates(candidates, { gh }) {
 
 /** Higher = better opportunity. Deterministic, explainable. */
 export function scoreBounty(b) {
-  // Jobs & challenges are higher-income signals — score them on their own scale.
-  if (b.source === "algora-jobs") return 7;
-  if (b.source === "algora-challenge") {
-    return (b.amountUsd ?? 0) >= 5000 ? 9 : 8;
-  }
-  let score = 0;
-  const amt = b.amountUsd ?? 0;
-  if (amt >= 1000) score += 4;
-  else if (amt >= 250) score += 3;
-  else if (amt >= 100) score += 2;
-  else if (amt >= 30) score += 1;
-  // freshness: younger is better
-  // (null <= 3 is true in JS, so unknown ages must be excluded explicitly)
-  if (b.ageDays != null) {
-    if (b.ageDays <= 3) score += 3;
-    else if (b.ageDays <= 14) score += 2;
-    else if (b.ageDays <= 60) score += 1;
-  }
-  // low competition
-  if (b.claimCount === 0) score += 2;
-  else if (b.claimCount != null && b.claimCount <= 2) score += 1;
-  if (b.openCompetingPrs === 0) score += 2;
-  // freshly-pushed repo is a plus
-  if (b.repoPushedDaysAgo != null && b.repoPushedDaysAgo <= 7) score += 1;
-  return score;
+  return accelScoreBounty(b);
 }
 
 // ---------------------------------------------------------------------------
@@ -753,8 +703,7 @@ function annotateFirstSeen(ranked) {
     b.first_seen = seen[k].first_seen;
     b.last_seen = now;
   }
-  mkdirSync(dirname(SEEN_PATH), { recursive: true });
-  writeFileSync(SEEN_PATH, JSON.stringify(seen));
+  writeAtomicSync(SEEN_PATH, JSON.stringify(seen));
 }
 
 /** Sweep, verify, rank, print. Resolves to the process exit code. */
@@ -776,7 +725,7 @@ async function main() {
 
   const all = filterByMaxAge(results.flatMap((r) => r.items), FLAG_MAX_AGE);
 
-  const verified = await verifyCandidates(all, { gh });
+  const verified = await verifyCandidates(all, { gh: createGhRunner() });
   const ranked = rankBounties(verified);
 
   if (sweepIsUnpublishable(results, ranked)) {
@@ -792,7 +741,7 @@ async function main() {
   const markdown = renderMarkdown(ranked);
 
   if (FLAG_OUT) {
-    writeFileSync(FLAG_OUT, markdown, "utf8");
+    writeAtomicSync(FLAG_OUT, markdown, "utf8");
     console.error(`Digest written to ${FLAG_OUT}`);
   }
 

@@ -34,18 +34,18 @@
  * channels that succeeded are recorded), 2 = no channel configured.
  */
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MAX_SCORE } from "./radar.mjs";
+import { escapeHtml, safeHttpUrl, writeAtomicSync } from "./lib/accel.mjs";
 
 /** Listings per message: Discord accepts at most 10 embeds. */
 export const MAX_PER_MESSAGE = 10;
 const TELEGRAM_MAX_CHARS = 4000; // Telegram rejects messages over 4096
 const SEND_TIMEOUT_MS = 15_000;
 
-const escHtml = (s) =>
-  String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const escHtml = (s) => escapeHtml(s);
 
 export const listingKey = (b) => (b.issue != null ? `${b.org}/${b.repo}#${b.issue}` : `${b.source}:${b.org}:${b.title}`);
 
@@ -99,7 +99,7 @@ const queuedNote = (queued) => (queued > 0 ? ` — ${queued} more queued for the
 export function discordPayload(batch, pendingTotal, threshold) {
   const embeds = batch.map((b) => ({
     title: `${money(b) ?? "New"} · ${b.title}`.slice(0, 250),
-    url: b.url,
+    url: safeHttpUrl(b.url) ?? undefined,
     description: (
       `${SOURCE_LABEL[b.source] ?? b.source} · score **${b.score}/${MAX_SCORE}**\n` +
       (b.escrow ? `_${b.escrow}_\n` : "")
@@ -116,7 +116,8 @@ export function discordPayload(batch, pendingTotal, threshold) {
 function telegramBlock(b, withLink = true) {
   const head = `<b>${escHtml(money(b) ?? "?")}</b> · ★${escHtml(b.score)}/${MAX_SCORE} · ${escHtml(SOURCE_LABEL[b.source] ?? b.source)}`;
   const title = escHtml(String(b.title ?? "").slice(0, 200));
-  return withLink && b.url ? `${head}\n<a href="${escHtml(b.url)}">${title}</a>` : `${head}\n${title}`;
+  const safeUrl = withLink ? safeHttpUrl(b.url) : null;
+  return safeUrl ? `${head}\n<a href="${escHtml(safeUrl)}">${title}</a>` : `${head}\n${title}`;
 }
 
 /**
@@ -238,10 +239,7 @@ function loadState(path) {
 
 /** Write via a temp file so a crash mid-write cannot leave half a state file. */
 function saveState(path, state) {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, JSON.stringify(state, null, 2), "utf8");
-  renameSync(tmp, path);
+  writeAtomicSync(path, JSON.stringify(state, null, 2), "utf8");
 }
 
 async function main(argv, env) {

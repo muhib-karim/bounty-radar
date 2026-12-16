@@ -19,8 +19,8 @@
  *
  * Env: HN_ITEM_ID, DISCORD_WEBHOOK_URL, GH_TOKEN (stars), DIGEST_MAX_AGE_HOURS
  */
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync, existsSync } from "node:fs";
+import { safeHttpUrl, writeAtomicSync } from "./lib/accel.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
@@ -35,9 +35,10 @@ const args = process.argv.slice(2);
 const hasFlag = (f) => args.includes(`--${f}`);
 const flagVal = (f) => { const i = args.indexOf(`--${f}`); return i !== -1 ? args[i + 1] : undefined; };
 
-const ITEM_ID = process.env.HN_ITEM_ID ?? flagVal("item");
+const rawItemId = process.env.HN_ITEM_ID ?? flagVal("item");
+const ITEM_ID = rawItemId && /^\d+$/.test(String(rawItemId).trim()) ? String(rawItemId).trim() : null;
 const DASH_REPO = process.env.GH_DASHBOARD_REPO ?? "muhib-karim/bounty-radar";
-const API_BASE = process.env.LAUNCH_API_URL ?? "https://bounty-radar-api.ai-dev-2024.workers.dev";
+const API_BASE = safeHttpUrl(process.env.LAUNCH_API_URL) ?? "https://bounty-radar-api.ai-dev-2024.workers.dev";
 const MAX_AGE_H = Number(process.env.DIGEST_MAX_AGE_HOURS ?? 36);
 const STATE_PATH = flagVal("state") ?? "state/launch-digest.json";
 const DRY = hasFlag("dry-run");
@@ -47,7 +48,10 @@ const fmt = (n) => (n ?? 0).toLocaleString("en-US");
 const arrow = (d) => (!hasPrev ? "" : d > 0 ? ` ▲${fmt(d)}` : d < 0 ? ` ▼${fmt(-d)}` : "");
 
 async function hnItem(id) {
-  const res = await fetch(`https://hn.algolia.com/api/v1/items/${id}`, { headers: { "User-Agent": "bounty-radar-launch-digest" } });
+  const res = await fetch(`https://hn.algolia.com/api/v1/items/${encodeURIComponent(id)}`, {
+    headers: { "User-Agent": "bounty-radar-launch-digest" },
+    signal: AbortSignal.timeout(15_000),
+  });
   if (!res.ok) throw new Error(`HN API ${res.status}`);
   return res.json();
 }
@@ -91,8 +95,7 @@ const hasPrev = seen.last != null;
 
 // Pre-launch: nothing to digest — stay silent (the hourly cron runs forever).
 if (!ITEM_ID) {
-  mkdirSync(dirname(STATE_PATH), { recursive: true });
-  writeFileSync(STATE_PATH, JSON.stringify({ item: "", last: null, sent: seen.sent }), "utf8");
+  writeAtomicSync(STATE_PATH, JSON.stringify({ item: "", last: null, sent: seen.sent }), "utf8");
   console.log("[digest] HN_ITEM_ID not set — launch digest inactive (silent skip).");
   process.exit(0);
 }
@@ -135,14 +138,16 @@ if (!fresh) {
 } else if (DRY) {
   console.log("[digest] dry-run would send:\n" + lines.join("\n"));
 } else {
-  const res = await fetch(process.env.DISCORD_WEBHOOK_URL, {
+  const hookUrl = safeHttpUrl(process.env.DISCORD_WEBHOOK_URL);
+  if (!hookUrl) throw new Error("invalid DISCORD_WEBHOOK_URL");
+  const res = await fetch(hookUrl, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ username: "Launch Digest", content: lines.join("\n").slice(0, 1900) }),
+    signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`discord ${res.status}`);
   seen.sent++;
   console.log(`[digest] sent (#${seen.sent}): ${parts.join(" | ")}`);
 }
 
-mkdirSync(dirname(STATE_PATH), { recursive: true });
-writeFileSync(STATE_PATH, JSON.stringify(seen), "utf8");
+writeAtomicSync(STATE_PATH, JSON.stringify(seen), "utf8");
