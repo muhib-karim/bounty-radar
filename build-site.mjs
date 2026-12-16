@@ -293,6 +293,14 @@ ${bounties.map(cardHtml).join("\n")}
     Verification: repo pushed ≤60d · not archived · not a fork · issue still open · known spam farms filtered.
     Amounts and claim counts change — always confirm on the linked issue before starting work.
     Powered by <a href="https://github.com/muhib-karim/bounty-radar">bounty-radar</a> — zero-dependency Node, runs anywhere.${HN_ITEM_ID ? "\n    💬 <a href=\"https://news.ycombinator.com/item?id=" + HN_ITEM_ID + "\" rel=\"noopener\">Discuss this site on Hacker News (Show HN)</a>" : ""}
+    <!-- REPO_BADGES_BAR:START -->
+    <div class="repo-badges-bar" style="display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;margin:14px auto 8px;width:100%">
+      <a href="https://github.com/muhib-karim/bounty-radar/stargazers" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/stars/muhib-karim/bounty-radar?style=for-the-badge&color=FBBF24&label=Stars" alt="GitHub Stars" style="height:26px"></a>
+      <a href="https://github.com/muhib-karim/bounty-radar/network/members" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/forks/muhib-karim/bounty-radar?style=for-the-badge&color=38BDF8&label=Forks" alt="GitHub Forks" style="height:26px"></a>
+      <a href="https://github.com/muhib-karim/bounty-radar/blob/main/LICENSE" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/license/muhib-karim/bounty-radar?style=for-the-badge&color=A78BFA&label=License" alt="License" style="height:26px"></a>
+      <a href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=071222&labelColor=0B192E" alt="Buy Me a Coffee" style="height:26px"></a>
+    </div>
+    <!-- REPO_BADGES_BAR:END -->
     <div style="margin-top:12px"><a href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:8px;background:#FFDD00;color:#0B1320;font-weight:700;padding:8px 14px;border-radius:8px;text-decoration:none;font-size:13px;border:1px solid #E5C100"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 0 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg><span>Buy Me a Coffee</span></a></div>
   </footer>
 </div>
