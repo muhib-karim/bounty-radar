@@ -20,8 +20,8 @@
  * First run seeds state silently (no backfill spam).
  */
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync, existsSync } from "node:fs";
+import { htmlToPlainText, safeHttpUrl, writeAtomicSync } from "./lib/accel.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
@@ -37,13 +37,16 @@ const args = process.argv.slice(2);
 const hasFlag = (f) => args.includes(`--${f}`);
 const flagVal = (f) => { const i = args.indexOf(`--${f}`); return i !== -1 ? args[i + 1] : undefined; };
 
-const ITEM_ID = process.env.HN_ITEM_ID ?? flagVal("item");
+const rawItemId = process.env.HN_ITEM_ID ?? flagVal("item");
+const ITEM_ID = rawItemId && /^\d+$/.test(String(rawItemId).trim()) ? String(rawItemId).trim() : null;
 const GH_AUTHOR = process.env.GH_AUTHOR ?? "muhib-karim";
 const DASH_REPO = process.env.GH_DASHBOARD_REPO ?? process.env.GITHUB_REPOSITORY ?? "muhib-karim/bounty-radar";
 const STATE_PATH = flagVal("state") ?? "state/hn-monitor.json";
 const DRY = hasFlag("dry-run");
 const LOOP = hasFlag("loop");
-const POLL_SECONDS = Number(flagVal("poll-seconds") ?? 120);
+const rawPollSec = Number(flagVal("poll-seconds") ?? 120);
+const POLL_SECONDS = Number.isFinite(rawPollSec) && rawPollSec >= 5 ? rawPollSec : 120;
+const FETCH_TIMEOUT_MS = 15_000;
 
 if (!ITEM_ID && !process.env.GH_TOKEN && !process.env.GITHUB_TOKEN && !hasFlag("github")) {
   console.error("[monitor] nothing to watch: set HN_ITEM_ID (HN thread) and/or GH_TOKEN (PRs)");
@@ -62,7 +65,10 @@ if (existsSync(STATE_PATH)) {
 // --- HN API ------------------------------------------------------------------
 
 async function getItem(id) {
-  const res = await fetch(`https://hn.algolia.com/api/v1/items/${id}`, { headers: { "User-Agent": "bounty-radar-hn-monitor" } });
+  const res = await fetch(`https://hn.algolia.com/api/v1/items/${encodeURIComponent(id)}`, {
+    headers: { "User-Agent": "bounty-radar-hn-monitor" },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
   if (!res.ok) throw new Error(`HN API ${res.status}`);
   return res.json();
 }
@@ -78,9 +84,12 @@ function collectComments(node, out = []) {
 // --- alerts -------------------------------------------------------------------
 
 async function discord(content) {
-  const res = await fetch(process.env.DISCORD_WEBHOOK_URL, {
+  const hookUrl = safeHttpUrl(process.env.DISCORD_WEBHOOK_URL);
+  if (!hookUrl) throw new Error("invalid DISCORD_WEBHOOK_URL");
+  const res = await fetch(hookUrl, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ username: "HN Monitor", content }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`discord ${res.status}`);
 }
@@ -89,6 +98,7 @@ async function telegram(text) {
   const res = await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ chat_id: process.env.TELEGRAM_CHAT_ID, text, disable_web_page_preview: true }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`telegram ${res.status}`);
 }
@@ -133,7 +143,7 @@ async function pollGithub(seen) {
       if (!state) continue;
       const rprev = prev.reviewStates?.[r.id];
       if (rprev === r.state) continue;
-      const snippet = (r.body ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 250);
+      const snippet = htmlToPlainText(r.body ?? "").replace(/\s+/g, " ").trim().slice(0, 250);
       alerts.push({ key, url: pr.url, by: r.by, text: `${state}${snippet ? " — " + snippet : ""}`, kind: "review" });
     }
 
@@ -149,7 +159,14 @@ async function pollGithub(seen) {
 
 // --- one poll -----------------------------------------------------------------
 
+let activePoll = null;
 async function poll() {
+  if (activePoll) return activePoll;
+  activePoll = pollOnce().finally(() => { activePoll = null; });
+  return activePoll;
+}
+
+async function pollOnce() {
   const digest = [];
 
   // --- HN part (only if an item id is set) ---
@@ -166,7 +183,7 @@ async function poll() {
 
     if (!isFirst) {
       for (const c of fresh.slice(0, 10)) {
-        const snippet = c.text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
+        const snippet = htmlToPlainText(c.text, { decodeEntities: true }).replace(/\s+/g, " ").trim().slice(0, 300);
         digest.push(`**HN** · ${esc(c.author)} · <https://news.ycombinator.com/item?id=${c.id}>\n> ${esc(snippet)}`);
       }
       if (fresh.length === 0 && ptsDelta > 0) {
@@ -229,8 +246,7 @@ async function poll() {
     console.log("[monitor] nothing new.");
   }
 
-  mkdirSync(dirname(STATE_PATH), { recursive: true });
-  writeFileSync(STATE_PATH, JSON.stringify(seen), "utf8");
+  writeAtomicSync(STATE_PATH, JSON.stringify(seen), "utf8");
 
   // Fast follow-up: a review-state change often gets a maintainer reply within
   // minutes. CI scheduled runs self-dispatch an extra poll ~90s later; loop

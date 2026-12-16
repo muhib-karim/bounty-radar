@@ -18,13 +18,14 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
+import { safeHttpUrl } from "./lib/accel.mjs";
 
 const execFileAsync = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
 const QUIET = process.argv.includes("--quiet");
 
-const SITE = process.env.SITE_URL ?? "https://muhib-karim.github.io/bounty-radar/";
-const API = process.env.LAUNCH_API_URL ?? "https://bounty-radar-api.ai-dev-2024.workers.dev";
+const SITE = safeHttpUrl(process.env.SITE_URL) ?? "https://muhib-karim.github.io/bounty-radar/";
+const API = safeHttpUrl(process.env.LAUNCH_API_URL) ?? "https://bounty-radar-api.ai-dev-2024.workers.dev";
 const REPO = process.env.GH_DASHBOARD_REPO ?? "muhib-karim/bounty-radar";
 const PROOF = { repo: "PHPOffice/PHPWord", pr: 2937 };
 const KIT_PATH = join(here, "docs", "SHOW_HN.md");
@@ -153,6 +154,7 @@ async function main() {
   await run(check("stars claim", "hard"), async () => {
     if (!hasGh) throw new Error("skipped: gh CLI unavailable");
     actualStars = Number(await gh(["api", `repos/${PROOF.repo}`, "--jq", ".stargazers_count"]));
+    if (!Number.isFinite(actualStars)) throw new Error("non-numeric stargazers_count from gh");
     if (!kit.stars) return `kit has no star claim — actual ${(actualStars / 1000).toFixed(1)}k`;
     const drift = Math.abs(kit.stars - actualStars / 1000);
     if (drift > 0.15) throw new Error(`kit says ${kit.stars}k, actual ${(actualStars / 1000).toFixed(1)}k — update docs/SHOW_HN.md`);

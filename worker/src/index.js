@@ -129,16 +129,25 @@ function parseListingQuery(searchParams) {
 }
 
 function applyFilters(items, p) {
-  let out = [...items];
-  if (p.min_score != null) out = out.filter((b) => (b.score ?? 0) >= p.min_score);
-  if (p.min_amount != null) out = out.filter((b) => (b.amountUsd ?? 0) >= p.min_amount);
-  if (p.max_age_days != null) out = out.filter((b) => b.ageDays == null || b.ageDays <= p.max_age_days);
-  if (p.source) out = out.filter((b) => p.source.includes(b.source));
-  if (p.type) out = out.filter((b) => p.type.includes(inferType(b)));
-  if (p.escrow_only) out = out.filter((b) => ESCROW_OK(b.escrow));
-  if (p.q) {
-    out = out.filter((b) =>
-      [b.title, b.org, b.repo, b.desc].some((s) => (s ?? "").toLowerCase().includes(p.q)));
+  const sourceSet = p.source ? new Set(p.source) : null;
+  const typeSet = p.type ? new Set(p.type) : null;
+  const out = [];
+  for (const b of items) {
+    if (p.min_score != null && (b.score ?? 0) < p.min_score) continue;
+    if (p.min_amount != null && (b.amountUsd ?? 0) < p.min_amount) continue;
+    if (p.max_age_days != null && b.ageDays != null && b.ageDays > p.max_age_days) continue;
+    if (sourceSet && !sourceSet.has(b.source)) continue;
+    if (typeSet && !typeSet.has(inferType(b))) continue;
+    if (p.escrow_only && !ESCROW_OK(b.escrow)) continue;
+    if (p.q) {
+      const hit =
+        (b.title && b.title.toLowerCase().includes(p.q)) ||
+        (b.org && b.org.toLowerCase().includes(p.q)) ||
+        (b.repo && b.repo.toLowerCase().includes(p.q)) ||
+        (b.desc && b.desc.toLowerCase().includes(p.q));
+      if (!hit) continue;
+    }
+    out.push(b);
   }
   const cmp = {
     amount: (a, b) => (b.amountUsd ?? -1) - (a.amountUsd ?? -1),
@@ -288,7 +297,7 @@ async function flushUsage(env, id, st) {
   st.flushDueAt = 0;
   // Never let two writes for one key race: an older value could land last.
   for (let waited = 0; st.flushing && waited < 5000; waited += 25) await sleep(25);
-  if (st.dirty === 0) return;
+  if (st.flushing || st.dirty === 0) return;
   st.flushing = true;
   let taken = 0;
   try {
@@ -551,28 +560,39 @@ async function handleStripeWebhook(env, request) {
 
 // --- feed --------------------------------------------------------------------
 
+const UPSTREAM_TIMEOUT_MS = 15_000;
 let cache = { data: null, at: 0, inflight: null };
-let momentumCache = { data: null, at: 0 };
+let momentumCache = { data: null, at: 0, inflight: null };
 
 async function getMomentum(env) {
-  const ttl = Number(env.CACHE_TTL_MS ?? 600000);
+  const ttl = posInt(env.CACHE_TTL_MS, 600000);
   if (momentumCache.data && Date.now() - momentumCache.at < ttl) return momentumCache.data;
-  try {
-    const res = await fetch(`${env.SITE_URL}hn-momentum.json`, { headers: { "User-Agent": "bounty-radar-api/1.0" } });
+  momentumCache.inflight ??= (async () => {
+    const res = await fetch(`${env.SITE_URL}hn-momentum.json`, {
+      headers: { "User-Agent": "bounty-radar-api/1.0" },
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    });
     if (!res.ok) throw new Error(`momentum fetch ${res.status}`);
-    const data = await res.json();
-    momentumCache = { data, at: Date.now() };
+    return await res.json();
+  })();
+  try {
+    const data = await momentumCache.inflight;
+    momentumCache = { data, at: Date.now(), inflight: null };
     return data;
   } catch {
+    momentumCache.inflight = null;
     return momentumCache.data ?? { samples: [] }; // chart may not exist yet pre-launch
   }
 }
 
 async function getFeed(env) {
-  const ttl = Number(env.CACHE_TTL_MS ?? 600000);
+  const ttl = posInt(env.CACHE_TTL_MS, 600000);
   if (cache.data && Date.now() - cache.at < ttl) return { ...cache.data, cached: true };
   cache.inflight ??= (async () => {
-    const res = await fetch(env.FEED_URL, { headers: { "User-Agent": "bounty-radar-api/1.0" } });
+    const res = await fetch(env.FEED_URL, {
+      headers: { "User-Agent": "bounty-radar-api/1.0" },
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    });
     if (!res.ok) throw new HttpError(502, `feed fetch ${res.status}`);
     return JSON.parse(await res.text());
   })();
@@ -597,7 +617,7 @@ function etagMatches(header, etag) {
 
 function json(obj, { status = 200, etag = null, request = null, headers: extra = null } = {}) {
   const body = JSON.stringify(obj, null, 2);
-  const headers = { "Content-Type": "application/json", ...CORS, ...extra };
+  const headers = { "Content-Type": "application/json", "X-Content-Type-Options": "nosniff", ...CORS, ...extra };
   if (etag) {
     headers.ETag = etag;
     if (etagMatches(request?.headers.get("If-None-Match"), etag)) return new Response(null, { status: 304, headers });
@@ -737,15 +757,24 @@ async function diff(request, env) {
 // dashboard, not billing). ponytail: switch to Durable Objects if it ever needs
 // to be exact.
 let launchBuf = { day: today(), n: 0, lastFlush: 0 };
+let launchFlushing = false;
 
 async function flushLaunch(env) {
-  if (!launchBuf.n || !env.KEYS) return;
+  if (launchFlushing || !launchBuf.n || !env.KEYS) return;
+  launchFlushing = true;
   const day = launchBuf.day;
   const n = launchBuf.n;
   launchBuf = { day: today(), n: 0, lastFlush: Date.now() };
-  const k = `launch:api:${day}`;
-  const prev = Number((await env.KEYS.get(k)) ?? 0);
-  await env.KEYS.put(k, String(prev + n), { expirationTtl: 31 * 86400 });
+  try {
+    const k = `launch:api:${day}`;
+    const prev = Number((await env.KEYS.get(k)) ?? 0);
+    await env.KEYS.put(k, String(prev + n), { expirationTtl: 31 * 86400 });
+  } catch (e) {
+    if (launchBuf.day === day) launchBuf.n += n;
+    throw e;
+  } finally {
+    launchFlushing = false;
+  }
 }
 
 function countRequest(env, ctx) {
@@ -766,7 +795,8 @@ async function launch(request, env) {
       const byDay = {};
       if (env.KEYS) {
         const list = await env.KEYS.list({ prefix: "launch:api:" });
-        for (const k of list.keys) byDay[k.name.slice("launch:api:".length)] = Number((await env.KEYS.get(k.name)) ?? 0);
+        const vals = await Promise.all(list.keys.map((k) => env.KEYS.get(k.name)));
+        for (let i = 0; i < list.keys.length; i++) byDay[list.keys[i].name.slice("launch:api:".length)] = Number(vals[i] ?? 0);
       }
       return byDay;
     })(),

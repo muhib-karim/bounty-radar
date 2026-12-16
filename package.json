@@ -1,7 +1,7 @@
 {
   "name": "bounty-radar",
   "version": "1.0.0",
-  "description": "Daily sweep of real, live, payable open-source bounties across Algora, Opire and GitHub labels — with repo-liveness verification and spam filtering.",
+  "description": "Daily sweep of real, live, payable open-source bounties across Algora, Opire and GitHub labels \u2014 with repo-liveness verification and spam filtering.",
   "type": "module",
   "private": true,
   "scripts": {
@@ -12,7 +12,9 @@
     "build:banner": "node build-social-banner.mjs",
     "test": "node --test",
     "lint": "eslint .",
-    "check": "node --check radar.mjs && node --check mcp-server.mjs && node --check build-site.mjs && node --check notify.mjs && node --check preflight.mjs && node --check hn-monitor.mjs && node --check launch-digest.mjs && node --check build-dashboard.mjs && node --check build-social-banner.mjs && node --check render-chart.mjs && node --check worker/src/index.js"
+    "check": "node --check radar.mjs && node --check lib/accel.mjs && node --check mcp-server.mjs && node --check build-site.mjs && node --check notify.mjs && node --check preflight.mjs && node --check hn-monitor.mjs && node --check launch-digest.mjs && node --check build-dashboard.mjs && node --check build-social-banner.mjs && node --check render-chart.mjs && node --check benchmarks/bench_rust_accel.mjs && node --check worker/src/index.js",
+    "build:rust": "cargo build --release --manifest-path rust/bounty-fast/Cargo.toml && node -e \"const fs=require('fs'),p=process.platform,e=p==='darwin'?'dylib':p==='win32'?'dll':'so',pre=p==='win32'?'':'lib';fs.copyFileSync('rust/bounty-fast/target/release/'+pre+'bounty_fast.'+e,'rust/bounty-fast/bounty_fast.node')\"",
+    "bench": "node benchmarks/bench_rust_accel.mjs"
   },
   "engines": {
     "node": ">=20"

@@ -13,11 +13,12 @@
  * If feed.json is missing/stale (>24h), it runs a fresh sweep itself.
  */
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from "node:fs";
+import { readFileSync, mkdirSync, existsSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { listingKey, MAX_SCORE } from "./radar.mjs";
+import { escapeHtml, escapeXml, safeHttpUrl, writeAtomicSync } from "./lib/accel.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -56,7 +57,7 @@ if (existsSync(feedPath) && isFresh(feedPath)) {
     env: process.env,
   });
   data = JSON.parse(out);
-  writeFileSync(feedPath, out, "utf8"); // cache for next time
+  writeAtomicSync(feedPath, out, "utf8"); // cache for next time
 }
 
 const bounties = data.bounties ?? [];
@@ -74,16 +75,14 @@ try {
 // Data prep
 // ---------------------------------------------------------------------------
 
-const esc = (s) =>
-  String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
-// XML 1.0 cannot carry these at all, not even as character references: C0
-// controls other than tab/LF/CR, lone surrogates, U+FFFE and U+FFFF. One of
-// them in an issue title would make the whole feed unparseable.
-const XML_ILLEGAL = /[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu;
+const esc = (s) => escapeHtml(s);
 
 /** Escape text for XML element content or an attribute value (either quote style). */
-const xmlEsc = (s) => esc(String(s ?? "").replace(XML_ILLEGAL, "")).replace(/'/g, "&apos;");
+const xmlEsc = (s) => escapeXml(s);
+
+/** Only permit http(s) links in HTML anchors (blocks javascript:/data: XSS). */
+const safeHref = (url) => safeHttpUrl(url) ?? "#";
+const safeNum = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
 const ESCROW_BADGE = {
   "algora-escrow": ["escrow ✓", "good"],
@@ -142,7 +141,7 @@ function cardHtml(b) {
           <span class="source">${esc(SOURCE_LABEL[b.source] ?? b.source)}</span>
           <span class="score" title="opportunity score">★ ${esc(b.score)}/${MAX_SCORE}</span>
         </div>
-        <h2><a href="${esc(b.url)}" rel="noopener" target="_blank">${esc(b.title)}</a></h2>
+        <h2><a href="${esc(safeHref(b.url))}" rel="noopener noreferrer" target="_blank">${esc(b.title)}</a></h2>
         ${b.desc ? `<p class="desc">${esc(b.desc)}</p>` : ""}
         <div class="row meta">
           <span>${esc(id)}</span>
@@ -178,14 +177,18 @@ function momentumChart(samples, w = 940, h = 120, pad = 8) {
     ? `<polyline points="${samples.filter((s) => s.stars != null).map((s) => `${x(s.t).toFixed(1)},${y2(s.stars).toFixed(1)}`).join(" ")}" fill="none" stroke="#d29922" stroke-width="2" stroke-linejoin="round"/>`
     : "";
   const last = samples[samples.length - 1];
-  const lastStar = [...samples].reverse().find((s) => s.stars != null);
+  let lastStar = null;
+  for (let i = samples.length - 1; i >= 0; i--) {
+    if (samples[i].stars != null) { lastStar = samples[i]; break; }
+  }
   const dots =
     `<circle cx="${x(last.t).toFixed(1)}" cy="${y(last.pts).toFixed(1)}" r="3" fill="#3fb950"/>` +
     (lastStar ? `<circle cx="${x(lastStar.t).toFixed(1)}" cy="${y2(lastStar.stars).toFixed(1)}" r="3" fill="#d29922"/>` : "");
   return bars + line + starsLine + dots;
 }
 
-const HN_ITEM_ID = esc(process.env.HN_ITEM_ID ?? "");
+const rawHnId = String(process.env.HN_ITEM_ID ?? "").trim();
+const HN_ITEM_ID = /^\d+$/.test(rawHnId) ? rawHnId : "";
 const MOMENTUM_LAST = momentum[momentum.length - 1] ?? null;
 const MOMENTUM_CHART = momentum.length >= 2 ? momentumChart(momentum) : "";
 
@@ -266,7 +269,7 @@ const html = `<!doctype html>
     <span><a href="bounties.json">{ } JSON for agents</a></span>
   </div>
 ${MOMENTUM_CHART ? `  <div class="momentum">
-    <div class="momentum-head">🚀 Launch momentum — <b>${MOMENTUM_LAST.pts}</b> pts · <b>${MOMENTUM_LAST.comments}</b> comments${momentum.some((s) => s.stars != null) ? ` · <b style="color:#d29922">★ ${MOMENTUM_LAST.stars ?? "…"}</b> repo stars` : ""} · <span style="color:#3fb950">—</span> points <span style="color:#d29922">—</span> stars <span style="color:#58a6ff">▮</span> comments · <a href="https://news.ycombinator.com/item?id=${HN_ITEM_ID}">HN thread</a> · <a href="momentum.svg">shareable chart</a> · <a href="dashboard.svg">full dashboard</a> · <a href="hn-momentum.json">raw data</a></div>
+    <div class="momentum-head">🚀 Launch momentum — <b>${esc(safeNum(MOMENTUM_LAST.pts))}</b> pts · <b>${esc(safeNum(MOMENTUM_LAST.comments))}</b> comments${momentum.some((s) => s.stars != null) ? ` · <b style="color:#d29922">★ ${MOMENTUM_LAST.stars != null ? esc(safeNum(MOMENTUM_LAST.stars)) : "…"}</b> repo stars` : ""} · <span style="color:#3fb950">—</span> points <span style="color:#d29922">—</span> stars <span style="color:#58a6ff">▮</span> comments · <a href="https://news.ycombinator.com/item?id=${HN_ITEM_ID}">HN thread</a> · <a href="momentum.svg">shareable chart</a> · <a href="dashboard.svg">full dashboard</a> · <a href="hn-momentum.json">raw data</a></div>
     <svg viewBox="0 0 940 120" width="100%" height="120" role="img" aria-label="Hacker News thread points over time" preserveAspectRatio="none">
       ${MOMENTUM_CHART}
     </svg>
@@ -290,6 +293,15 @@ ${bounties.map(cardHtml).join("\n")}
     Verification: repo pushed ≤60d · not archived · not a fork · issue still open · known spam farms filtered.
     Amounts and claim counts change — always confirm on the linked issue before starting work.
     Powered by <a href="https://github.com/muhib-karim/bounty-radar">bounty-radar</a> — zero-dependency Node, runs anywhere.${HN_ITEM_ID ? "\n    💬 <a href=\"https://news.ycombinator.com/item?id=" + HN_ITEM_ID + "\" rel=\"noopener\">Discuss this site on Hacker News (Show HN)</a>" : ""}
+    <!-- REPO_BADGES_BAR:START -->
+    <div class="repo-badges-bar" style="display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;margin:14px auto 8px;width:100%">
+      <a href="https://github.com/muhib-karim/bounty-radar/stargazers" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/stars/muhib-karim/bounty-radar?style=for-the-badge&color=FBBF24&label=Stars" alt="GitHub Stars" style="height:26px"></a>
+      <a href="https://github.com/muhib-karim/bounty-radar/network/members" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/forks/muhib-karim/bounty-radar?style=for-the-badge&color=38BDF8&label=Forks" alt="GitHub Forks" style="height:26px"></a>
+      <a href="https://github.com/muhib-karim/bounty-radar/blob/main/LICENSE" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/license/muhib-karim/bounty-radar?style=for-the-badge&color=A78BFA&label=License" alt="License" style="height:26px"></a>
+      <a href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=071222&labelColor=0B192E" alt="Buy Me a Coffee" style="height:26px"></a>
+    </div>
+    <!-- REPO_BADGES_BAR:END -->
+    <div style="margin-top:12px"><a href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:8px;background:#FFDD00;color:#0B1320;font-weight:700;padding:8px 14px;border-radius:8px;text-decoration:none;font-size:13px;border:1px solid #E5C100"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 0 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg><span>Buy Me a Coffee</span></a></div>
   </footer>
 </div>
 <script>
@@ -350,7 +362,7 @@ function rssItem(b) {
   const id = b.issue != null ? `${b.org}/${b.repo}#${b.issue}` : `${b.org} — ${b.title}`;
   return `    <item>
       <title>${xmlEsc(`[${fmtMoney(b)}] [${badge}] ${id} — ${b.title}`)}</title>
-      <link>${xmlEsc(b.url)}</link>
+      <link>${xmlEsc(safeHttpUrl(b.url) ?? SITE_URL)}</link>
       <guid isPermaLink="false">${xmlEsc(rssGuid(b))}</guid>
       <pubDate>${xmlEsc(rssDate(b))}</pubDate>
       <description>${xmlEsc(
@@ -386,10 +398,10 @@ ${rssItems.map(rssItem).join("\n")}
 // ---------------------------------------------------------------------------
 
 mkdirSync(outDir, { recursive: true });
-writeFileSync(join(outDir, "index.html"), html, "utf8");
-writeFileSync(join(outDir, "feed.xml"), rss, "utf8");
-writeFileSync(join(outDir, "bounties.json"), JSON.stringify({ ...data, site: SITE_URL }, null, 2), "utf8");
-writeFileSync(join(outDir, "hn-momentum.json"), JSON.stringify({ updatedAt: new Date().toISOString(), samples: momentum }, null, 2), "utf8");
+writeAtomicSync(join(outDir, "index.html"), html, "utf8");
+writeAtomicSync(join(outDir, "feed.xml"), rss, "utf8");
+writeAtomicSync(join(outDir, "bounties.json"), JSON.stringify({ ...data, site: SITE_URL }, null, 2), "utf8");
+writeAtomicSync(join(outDir, "hn-momentum.json"), JSON.stringify({ updatedAt: new Date().toISOString(), samples: momentum }, null, 2), "utf8");
 if (momentum.length >= 2) {
   const inner = momentumChart(momentum);
   const hnId = HN_ITEM_ID;
@@ -397,12 +409,12 @@ if (momentum.length >= 2) {
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 150" width="940" height="150" role="img" aria-label="Bounty Radar HN launch momentum">
   <rect width="940" height="150" fill="#0d1117"/>
   <text x="12" y="22" font-family="system-ui,-apple-system,'Segoe UI',sans-serif" font-size="14" fill="#8b949e">Bounty Radar — launch momentum${hnId ? ` · news.ycombinator.com/item?id=${hnId}` : ""}</text>
-  <text x="928" y="22" text-anchor="end" font-family="system-ui,sans-serif" font-size="13" fill="#3fb950">${MOMENTUM_LAST.pts} pts</text>
+  <text x="928" y="22" text-anchor="end" font-family="system-ui,sans-serif" font-size="13" fill="#3fb950">${xmlEsc(safeNum(MOMENTUM_LAST.pts))} pts</text>
   <g transform="translate(0,30)">
     ${inner}
   </g>
 </svg>
 `;
-  writeFileSync(join(outDir, "momentum.svg"), svg, "utf8");
+  writeAtomicSync(join(outDir, "momentum.svg"), svg, "utf8");
 }
 console.error(`[build-site] wrote ${outDir}/index.html, feed.xml, bounties.json (${bounties.length} listings)`);
