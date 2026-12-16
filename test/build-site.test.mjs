@@ -85,7 +85,7 @@ test("hostile text in a listing still yields well-formed RSS, with the text pres
   const items = parseRss(out.rss);
   assert.equal(items.length, 3);
 
-  assert.equal(items[0].title, `[$100] [escrow ✓] acme/widgets#1 — ${title}`);
+  assert.equal(items[0].title, `[$100] [escrow verified] acme/widgets#1 — ${title}`);
   assert.equal(items[0].link, "https://github.com/acme/widgets/issues/1?a=1&b=2");
   assert.equal(items[0].guid, "https://github.com/acme/widgets/issues/1?a=1&b=2");
   assert.match(items[0].description, /R&D <b>bold<\/b> & more$/);
@@ -155,10 +155,18 @@ test("the feed is reproducible: same input, same bytes; pubDate is the first-see
 
 test("scores are shown out of 12 in the page and the feed", () => {
   const out = build({ generatedAt: GENERATED, bounties: [issue(9), job("TypeScript Engineer")] });
-  assert.match(out.html, /★ 9\/12</);
-  assert.match(out.html, /★ 7\/12</);
+  assert.match(out.html, /Score 9\/12</);
+  assert.match(out.html, /Score 7\/12</);
   assert.match(parseRss(out.rss)[0].description, /Score: 9\/12\./);
   assert.doesNotMatch(out.html + out.rss, /\/15/);
+});
+
+test("generated page chrome contains zero emoji or decorative dingbat glyphs", () => {
+  const out = build({ generatedAt: GENERATED, bounties: [issue(1), job("TypeScript Engineer")] });
+  assert.equal(out.status, 0, out.stderr);
+  assert.doesNotMatch(out.html, /[🎯📡🚀🤖💬⚠★✓▸▾▮]/u);
+  assert.match(out.html, /https:\/\/muhibkarim\.me\//);
+  assert.match(out.html, /https:\/\/buymeacoffee\.com\/muhib\.karim/);
 });
 
 test("when the sweep fails outright, no site is written", () => {

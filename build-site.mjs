@@ -47,7 +47,7 @@ if (existsSync(feedPath) && isFresh(feedPath)) {
   console.error(`[build-site] using existing feed: ${feedPath}`);
   data = JSON.parse(readFileSync(feedPath, "utf8"));
 } else {
-  console.error("[build-site] feed missing or stale — running a fresh sweep…");
+  console.error("[build-site] feed missing or stale — running a fresh sweep...");
   // Same Node binary as this process. A failed sweep (non-zero exit) throws
   // here, so nothing below runs and an empty site is never written.
   const out = execFileSync(process.execPath, [join(here, "radar.mjs"), "--json"], {
@@ -65,7 +65,7 @@ const generatedAt = data.generatedAt ?? new Date().toISOString();
 const generatedMs = Number.isFinite(Date.parse(generatedAt)) ? Date.parse(generatedAt) : Date.now();
 
 // HN launch momentum (optional): samples written by hn-monitor.mjs into its
-// committed state file. Missing/empty → the chart is simply omitted.
+// committed state file. Missing/empty -> the chart is simply omitted.
 let momentum = [];
 try {
   momentum = JSON.parse(readFileSync(join(here, "state", "hn-monitor.json"), "utf8")).momentum ?? [];
@@ -85,16 +85,16 @@ const safeHref = (url) => safeHttpUrl(url) ?? "#";
 const safeNum = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
 const ESCROW_BADGE = {
-  "algora-escrow": ["escrow ✓", "good"],
-  "opire-stripe": ["escrow ✓", "good"],
+  "algora-escrow": ["escrow verified", "good"],
+  "opire-stripe": ["escrow verified", "good"],
 };
 
 function badgeFor(b) {
   if (ESCROW_BADGE[b.escrow]) return ESCROW_BADGE[b.escrow];
   if (b.escrow?.startsWith("algora challenge")) return ["prize", "good"];
   if (b.escrow?.startsWith("direct employment")) return ["direct", "good"];
-  if (b.escrow?.includes("502")) return ["⚠ platform down", "warn"];
-  if (b.escrow?.startsWith("unknown")) return ["escrow ?", "warn"];
+  if (b.escrow?.includes("502")) return ["platform down", "warn"];
+  if (b.escrow?.startsWith("unknown")) return ["unverified escrow", "warn"];
   return [b.escrow ?? "", "warn"]; // raw text: escaped where it is written out
 }
 
@@ -108,11 +108,11 @@ const SOURCE_LABEL = {
 };
 
 function fmtMoney(b) {
-  return b.amountUsd != null ? `$${b.amountUsd.toLocaleString("en-US")}` : "—";
+  return b.amountUsd != null ? `$${b.amountUsd.toLocaleString("en-US")}` : "-";
 }
 
 function fmtAge(b) {
-  if (b.ageDays == null) return "—";
+  if (b.ageDays == null) return "-";
   if (b.ageDays === 0) return "today";
   if (b.ageDays === 1) return "1d";
   if (b.ageDays < 30) return `${b.ageDays}d`;
@@ -124,6 +124,9 @@ function fmtAge(b) {
 // index.html
 // ---------------------------------------------------------------------------
 
+const displayTitle = (b) =>
+  b.amountUsd != null ? String(b.title ?? "").replace(/\s*\(\$[\d,]+\)\s*$/u, "") : b.title;
+
 function cardHtml(b) {
   const [badge, kind] = badgeFor(b);
   const id = b.issue != null ? `${b.org}/${b.repo}#${b.issue}` : `${b.org}`;
@@ -133,28 +136,31 @@ function cardHtml(b) {
     if (b.claimCount != null) meta.push(`${b.claimCount} claims`);
     if (b.openCompetingPrs != null) meta.push(`${b.openCompetingPrs} open PRs`);
   }
-  if (b.repoPushedDaysAgo != null) meta.push(`repo active ${b.repoPushedDaysAgo === 0 ? "today" : `${b.repoPushedDaysAgo}d ago`}`);
+  if (b.repoPushedDaysAgo != null) meta.push(`active ${b.repoPushedDaysAgo === 0 ? "today" : `${b.repoPushedDaysAgo}d ago`}`);
   return `      <article class="card ${kind}">
-        <div class="row">
-          <span class="amount">${esc(fmtMoney(b))}</span>
-          <span class="badge ${kind}">${esc(badge)}</span>
-          <span class="source">${esc(SOURCE_LABEL[b.source] ?? b.source)}</span>
-          <span class="score" title="opportunity score">★ ${esc(b.score)}/${MAX_SCORE}</span>
+        <div class="row card-top">
+          <div class="card-badges">
+            <span class="amount">${esc(fmtMoney(b))}</span>
+            <span class="badge ${kind}">${esc(badge)}</span>
+            <span class="source">${esc(SOURCE_LABEL[b.source] ?? b.source)}</span>
+          </div>
+          <span class="score" title="opportunity score">Score ${esc(b.score)}/${MAX_SCORE}</span>
         </div>
-        <h2><a href="${esc(safeHref(b.url))}" rel="noopener noreferrer" target="_blank">${esc(b.title)}</a></h2>
+        <h2><a href="${esc(safeHref(b.url))}" rel="noopener noreferrer" target="_blank">${esc(displayTitle(b))}</a></h2>
         ${b.desc ? `<p class="desc">${esc(b.desc)}</p>` : ""}
         <div class="row meta">
-          <span>${esc(id)}</span>
-          ${meta.length ? `<span>${esc(meta.join(" · "))}</span>` : ""}
+          <span class="repo-id">${esc(id)}</span>
+          ${meta.length ? `<span class="meta-detail">${esc(meta.join(" / "))}</span>` : ""}
         </div>
       </article>`;
 }
 
 const VERIFIED_COUNT = bounties.filter((b) => b.issue != null).length;
+const PAYOUT_COUNT = bounties.filter((b) => b.amountUsd != null).length;
 
 // --- HN launch-momentum chart (inline SVG, zero JS) -------------------------
 
-function momentumChart(samples, w = 940, h = 120, pad = 8) {
+function momentumChart(samples, w = 940, h = 120, pad = 8, { barColor = "#94a3b8", lineColor = "#146c43", starColor = "#94540a" } = {}) {
   const t0 = samples[0].t;
   const t1 = samples[samples.length - 1].t;
   const maxPts = Math.max(...samples.map((s) => s.pts), 1);
@@ -164,17 +170,17 @@ function momentumChart(samples, w = 940, h = 120, pad = 8) {
   const x = (t) => pad + ((t - t0) / Math.max(t1 - t0, 60_000)) * (w - 2 * pad);
   const y = (p) => h - pad - (p / maxPts) * (h - 2 * pad);
   const y2 = (v) => h - pad - (v / maxS) * (h - 2 * pad);
-  // comment bars (behind), points line (green), stars line (amber), end dots
+  // comment bars (behind), points line (emerald), stars line (amber), end dots
   const bars = samples.length <= 140
     ? samples.map((s) => {
         const bw = Math.max((w - 2 * pad) / samples.length - 1, 1);
         const bh = (s.comments / maxC) * (h * 0.28);
-        return `<rect x="${(x(s.t) - bw / 2).toFixed(1)}" y="${(h - pad - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" fill="#1f6feb" opacity="0.45"/>`;
+        return `<rect x="${(x(s.t) - bw / 2).toFixed(1)}" y="${(h - pad - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" fill="${barColor}" opacity="0.45"/>`;
       }).join("")
     : "";
-  const line = `<polyline points="${samples.map((s) => `${x(s.t).toFixed(1)},${y(s.pts).toFixed(1)}`).join(" ")}" fill="none" stroke="#3fb950" stroke-width="2" stroke-linejoin="round"/>`;
+  const line = `<polyline points="${samples.map((s) => `${x(s.t).toFixed(1)},${y(s.pts).toFixed(1)}`).join(" ")}" fill="none" stroke="${lineColor}" stroke-width="2" stroke-linejoin="round"/>`;
   const starsLine = hasStars
-    ? `<polyline points="${samples.filter((s) => s.stars != null).map((s) => `${x(s.t).toFixed(1)},${y2(s.stars).toFixed(1)}`).join(" ")}" fill="none" stroke="#d29922" stroke-width="2" stroke-linejoin="round"/>`
+    ? `<polyline points="${samples.filter((s) => s.stars != null).map((s) => `${x(s.t).toFixed(1)},${y2(s.stars).toFixed(1)}`).join(" ")}" fill="none" stroke="${starColor}" stroke-width="2" stroke-linejoin="round"/>`
     : "";
   const last = samples[samples.length - 1];
   let lastStar = null;
@@ -182,8 +188,8 @@ function momentumChart(samples, w = 940, h = 120, pad = 8) {
     if (samples[i].stars != null) { lastStar = samples[i]; break; }
   }
   const dots =
-    `<circle cx="${x(last.t).toFixed(1)}" cy="${y(last.pts).toFixed(1)}" r="3" fill="#3fb950"/>` +
-    (lastStar ? `<circle cx="${x(lastStar.t).toFixed(1)}" cy="${y2(lastStar.stars).toFixed(1)}" r="3" fill="#d29922"/>` : "");
+    `<circle cx="${x(last.t).toFixed(1)}" cy="${y(last.pts).toFixed(1)}" r="3" fill="${lineColor}"/>` +
+    (lastStar ? `<circle cx="${x(lastStar.t).toFixed(1)}" cy="${y2(lastStar.stars).toFixed(1)}" r="3" fill="${starColor}"/>` : "");
   return bars + line + starsLine + dots;
 }
 
@@ -200,108 +206,461 @@ const html = `<!doctype html>
 <title>${esc(SITE_TITLE)}</title>
 <meta name="description" content="${esc(SITE_DESC)}">
 <link rel="alternate" type="application/rss+xml" title="Bounty Radar" href="feed.xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet">
 <style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: #0d1117; color: #e6edf3; }
-  .wrap { max-width: 980px; margin: 0 auto; padding: 24px 16px 80px; }
-  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
-  h1 { font-size: 1.5rem; margin: 0; }
-  h1 .radar { color: #3fb950; }
-  .tagline { color: #8b949e; margin: 4px 0 16px; }
-  .updated { color: #8b949e; font-size: .85rem; }
-  .stats { display: flex; gap: 16px; flex-wrap: wrap; margin: 12px 0 20px; color: #8b949e; font-size: .9rem; }
-  .stats b { color: #e6edf3; }
-  .momentum { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 10px 14px; margin: 0 0 20px; }
-  .momentum-head { color: #8b949e; font-size: .85rem; margin-bottom: 6px; }
-  .momentum-head b { color: #3fb950; }
-  .momentum-head a { color: #58a6ff; }
+  :root {
+    color-scheme: light;
+    --canvas: #faf8f3;
+    --surface: #ffffff;
+    --inset: #f2efe7;
+    --hairline: #e2ddd2;
+    --hairline-strong: #c9c2b4;
+    --ink: #171717;
+    --body: #4b4a45;
+    --muted: #6b6860;
+    --link: #1e4b8f;
+    --emerald: #146c43;
+    --emerald-bg: #e8f3ec;
+    --emerald-border: #b4d9c3;
+    --amber: #94540a;
+    --amber-bg: #fdf3e3;
+    --amber-border: #e6c89a;
+    --font-serif: 'Newsreader', Georgia, serif;
+    --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 14px/1.55 var(--font-sans);
+    background: var(--canvas);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--link); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  a:focus-visible, button:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--emerald);
+    outline-offset: 2px;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 24px 64px; }
+
+  /* Broadsheet Masthead */
+  .masthead {
+    border-top: 3px solid var(--ink);
+    border-bottom: 1px solid var(--hairline-strong);
+    padding: 16px 0 20px;
+    margin-bottom: 20px;
+  }
+  .masthead-top {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  h1 {
+    font-family: var(--font-serif);
+    font-size: clamp(28px, 4vw, 38px);
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+    margin: 0;
+  }
+  h1 .radar { color: var(--emerald); }
+  .updated {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .tagline {
+    color: var(--body);
+    font-size: 15px;
+    margin: 8px 0 16px;
+    max-width: 68ch;
+  }
+  .ledger-bar {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    border: 1px solid var(--hairline);
+    background: var(--surface);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .ledger-cell {
+    padding: 12px 16px;
+    border-right: 1px solid var(--hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .ledger-cell:last-child { border-right: 0; }
+  .ledger-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .ledger-val {
+    font-family: var(--font-mono);
+    font-size: 16px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+  }
+  .feed-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    margin-top: 2px;
+  }
+
+  /* Momentum Chart */
+  .momentum {
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: 6px;
+    padding: 12px 16px;
+    margin: 0 0 20px;
+  }
+  .momentum-head {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    margin-bottom: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .momentum-head b { color: var(--ink); font-weight: 500; }
+  .swatch {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    vertical-align: middle;
+    margin-right: 3px;
+  }
   .momentum svg { display: block; }
-  .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
-  .filters button { background: #21262d; color: #e6edf3; border: 1px solid #30363d; border-radius: 999px; padding: 4px 14px; cursor: pointer; font-size: .85rem; }
-  .filters button.active { background: #1f6feb; border-color: #1f6feb; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
-  .card { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 14px 16px; }
-  .card.good { border-left: 3px solid #3fb950; }
-  .card.warn { border-left: 3px solid #d29922; }
+
+  /* Collapsible Methodology */
+  details.how {
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: 6px;
+    margin: 0 0 20px;
+  }
+  details.how summary {
+    cursor: pointer;
+    padding: 12px 16px;
+    font-weight: 500;
+    color: var(--ink);
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  details.how summary::-webkit-details-marker { display: none; }
+  details.how summary::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-right: 1.5px solid var(--muted);
+    border-bottom: 1.5px solid var(--muted);
+    transform: rotate(-45deg);
+    transition: transform 120ms var(--ease);
+    flex-shrink: 0;
+  }
+  details.how[open] summary::before { transform: rotate(45deg); }
+  .legend-rows {
+    list-style: none;
+    margin: 0;
+    padding: 0 16px 12px;
+    border-top: 1px solid var(--hairline);
+  }
+  .legend-row {
+    display: grid;
+    grid-template-columns: minmax(0, 150px) minmax(0, 1fr);
+    gap: 6px 16px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--hairline);
+    font-size: 13px;
+    align-items: baseline;
+  }
+  .legend-row:last-child { border-bottom: 0; padding-bottom: 4px; }
+  .legend-key {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .legend-text { color: var(--body); }
+  .legend-text code {
+    font-family: var(--font-mono);
+    background: var(--inset);
+    border: 1px solid var(--hairline);
+    border-radius: 3px;
+    padding: 1px 5px;
+    font-size: 11.5px;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+
+  /* Filter Toolbar */
+  .filters {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .filters button {
+    font-family: var(--font-sans);
+    background: var(--surface);
+    color: var(--body);
+    border: 1px solid var(--hairline);
+    border-radius: 4px;
+    padding: 6px 12px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+    transition: background-color 120ms var(--ease), border-color 120ms var(--ease), color 120ms var(--ease);
+  }
+  .filters button:hover { border-color: var(--hairline-strong); color: var(--ink); }
+  .filters button.active {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--surface);
+  }
+
+  /* Ledger Grid */
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: 6px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .card.good { border-left: 3px solid var(--emerald); }
+  .card.warn { border-left: 3px solid var(--amber); }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .amount { font-weight: 700; font-size: 1.05rem; color: #7ee787; }
-  .badge { font-size: .72rem; padding: 1px 8px; border-radius: 999px; border: 1px solid; }
-  .badge.good { color: #3fb950; }
-  .badge.warn { color: #d29922; }
-  .source { color: #8b949e; font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; }
-  .score { margin-left: auto; color: #d2a8ff; font-size: .8rem; }
-  h2 { font-size: 1rem; margin: 8px 0 4px; }
-  h2 a { color: #e6edf3; text-decoration: none; }
-  h2 a:hover { color: #58a6ff; text-decoration: underline; }
-  .desc { color: #8b949e; font-size: .85rem; margin: 4px 0; }
-  .meta { color: #8b949e; font-size: .78rem; justify-content: space-between; }
-  details.how { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 0; margin: 0 0 20px; }
-  details.how summary { cursor: pointer; padding: 12px 16px; font-weight: 600; color: #58a6ff; list-style: none; }
-  details.how summary::before { content: "▸ "; }
-  details.how[open] summary::before { content: "▾ "; }
-  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; padding: 4px 16px 16px; }
-  .step { background: #0d1117; border: 1px solid #30363d; border-radius: 8px; padding: 12px; font-size: .85rem; }
-  .step h3 { margin: 8px 0 4px; font-size: .95rem; color: #e6edf3; }
-  .step p { margin: 0; color: #8b949e; }
-  .step code { background: #21262d; border-radius: 4px; padding: 1px 5px; font-size: .8rem; color: #79c0ff; }
-  .step a { color: #58a6ff; }
-  .step .n { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: #1f6feb; color: #fff; font-weight: 700; font-size: .8rem; }
-  .step.agent { border-color: #1f6feb; }
-  .empty { color: #8b949e; padding: 40px 0; text-align: center; }
-  footer { margin-top: 40px; color: #8b949e; font-size: .8rem; border-top: 1px solid #30363d; padding-top: 16px; }
-  footer a { color: #58a6ff; }
+  .card-top {
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 10px;
+  }
+  .card-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    flex: 1;
+    min-width: 0;
+  }
+  .amount {
+    font-family: var(--font-mono);
+    font-weight: 600;
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .badge {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 2px 8px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .badge.good { color: var(--emerald); background: var(--emerald-bg); border-color: var(--emerald-border); }
+  .badge.warn { color: var(--amber); background: var(--amber-bg); border-color: var(--amber-border); }
+  .source {
+    font-family: var(--font-mono);
+    color: var(--muted);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .score {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    flex-shrink: 0;
+    text-align: right;
+    min-width: 68px;
+  }
+  h2 { font-size: 15px; font-weight: 600; margin: 0; line-height: 1.35; }
+  h2 a { color: var(--ink); }
+  h2 a:hover { color: var(--link); }
+  .desc { color: var(--body); font-size: 13px; margin: 0; }
+  .meta {
+    margin-top: auto;
+    padding-top: 8px;
+    border-top: 1px solid var(--hairline);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    justify-content: space-between;
+  }
+  .empty { color: var(--muted); padding: 40px 0; text-align: center; }
   .noresults { display: none; }
+
+  footer {
+    margin-top: 40px;
+    border-top: 1px solid var(--hairline-strong);
+    padding-top: 16px;
+    color: var(--muted);
+    font-size: 12.5px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .footer-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+  .footer-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px;
+  }
+  .support-link {
+    display: inline-flex;
+    align-items: center;
+    padding: 5px 10px;
+    border: 1px solid var(--hairline-strong);
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--ink);
+    font-weight: 500;
+    font-size: 12px;
+  }
+  .support-link:hover {
+    border-color: var(--emerald);
+    text-decoration: none;
+  }
+
+  @media (max-width: 780px) {
+    .ledger-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ledger-cell:nth-child(2) { border-right: 0; }
+    .ledger-cell:nth-child(1), .ledger-cell:nth-child(2) { border-bottom: 1px solid var(--hairline); }
+    .grid { grid-template-columns: 1fr; }
+    .legend-row { grid-template-columns: 1fr; gap: 3px; }
+  }
+  @media (max-width: 600px) {
+    .masthead-top { flex-direction: column; align-items: flex-start; gap: 4px; }
+  }
+  @media (max-width: 480px) {
+    .wrap { padding: 20px 16px 48px; }
+    .ledger-bar { grid-template-columns: 1fr; }
+    .ledger-cell { border-right: 0; border-bottom: 1px solid var(--hairline); }
+    .ledger-cell:last-child { border-bottom: 0; }
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <header>
-    <h1>🎯 Bounty <span class="radar">Radar</span></h1>
-    <span class="updated">swept ${esc(generatedAt.slice(0, 16).replace("T", " "))} UTC</span>
+  <header class="masthead">
+    <div class="masthead-top">
+      <h1>Bounty <span class="radar">Radar</span></h1>
+      <span class="updated">swept ${esc(generatedAt.slice(0, 16).replace("T", " "))} UTC</span>
+    </div>
+    <p class="tagline">Daily-verified ledger of payable open-source bounties, engineering roles, and challenges across Algora, Opire, and GitHub labels.</p>
+    <div class="ledger-bar">
+      <div class="ledger-cell">
+        <span class="ledger-label">Live listings</span>
+        <span class="ledger-val">${bounties.length}</span>
+      </div>
+      <div class="ledger-cell">
+        <span class="ledger-label">Issue-verified</span>
+        <span class="ledger-val">${VERIFIED_COUNT}</span>
+      </div>
+      <div class="ledger-cell">
+        <span class="ledger-label">Known payout</span>
+        <span class="ledger-val">${PAYOUT_COUNT}</span>
+      </div>
+      <div class="ledger-cell">
+        <span class="ledger-label">Machine feeds</span>
+        <div class="feed-links">
+          <a href="feed.xml">RSS 2.0</a>
+          <a href="bounties.json">JSON</a>
+        </div>
+      </div>
+    </div>
   </header>
-  <p class="tagline">Live open-source bounties, jobs &amp; challenges — every listing verified: repo active, issue open, spam filtered.</p>
-  <div class="stats">
-    <span><b>${bounties.length}</b> live listings</span>
-    <span><b>${VERIFIED_COUNT}</b> issue-verified</span>
-    <span><b>${bounties.filter((b) => b.amountUsd != null).length}</b> with known payout</span>
-    <span><a href="feed.xml">📡 RSS</a></span>
-    <span><a href="bounties.json">{ } JSON for agents</a></span>
-  </div>
+
 ${MOMENTUM_CHART ? `  <div class="momentum">
-    <div class="momentum-head">🚀 Launch momentum — <b>${esc(safeNum(MOMENTUM_LAST.pts))}</b> pts · <b>${esc(safeNum(MOMENTUM_LAST.comments))}</b> comments${momentum.some((s) => s.stars != null) ? ` · <b style="color:#d29922">★ ${MOMENTUM_LAST.stars != null ? esc(safeNum(MOMENTUM_LAST.stars)) : "…"}</b> repo stars` : ""} · <span style="color:#3fb950">—</span> points <span style="color:#d29922">—</span> stars <span style="color:#58a6ff">▮</span> comments · <a href="https://news.ycombinator.com/item?id=${HN_ITEM_ID}">HN thread</a> · <a href="momentum.svg">shareable chart</a> · <a href="dashboard.svg">full dashboard</a> · <a href="hn-momentum.json">raw data</a></div>
+    <div class="momentum-head">Launch momentum · <b>${esc(safeNum(MOMENTUM_LAST.pts))}</b> pts · <b>${esc(safeNum(MOMENTUM_LAST.comments))}</b> comments${momentum.some((s) => s.stars != null) ? ` · <b style="color:#94540a">${MOMENTUM_LAST.stars != null ? esc(safeNum(MOMENTUM_LAST.stars)) : "..."} stars</b>` : ""} · <span class="swatch" style="background:#146c43"></span>points <span class="swatch" style="background:#94540a"></span>stars <span class="swatch" style="background:#94a3b8"></span>comments · <a href="https://news.ycombinator.com/item?id=${HN_ITEM_ID}">HN thread</a> · <a href="momentum.svg">SVG chart</a> · <a href="dashboard.svg">dashboard</a> · <a href="hn-momentum.json">raw JSON</a></div>
     <svg viewBox="0 0 940 120" width="100%" height="120" role="img" aria-label="Hacker News thread points over time" preserveAspectRatio="none">
       ${MOMENTUM_CHART}
     </svg>
   </div>` : ""}
-  <details class="how" open>
-    <summary>First time here? How to pick a bounty and start — 60-second walkthrough</summary>
-    <div class="steps">
-      <div class="step"><span class="n">1</span><h3>Read the card</h3><p><b style="color:#d2a8ff">★ score</b> ranks opportunity (amount + freshness + low competition). <b style="color:#3fb950">escrow ✓</b> means a platform (Algora/Opire) holds the money. <b style="color:#d29922">escrow ?</b> means verify in the issue before investing time. Fewer open PRs = less competition.</p></div>
-      <div class="step"><span class="n">2</span><h3>Open the issue</h3><p>Click a listing title to open its GitHub issue. Skim the discussion: is someone already deep into a PR? Is the maintainer responsive? Read the repo's <code>CONTRIBUTING.md</code>.</p></div>
-      <div class="step"><span class="n">3</span><h3>Claim it politely</h3><p>Comment <code>/claim</code> or <code>/attempt</code> (platform repos) or “I'd like to work on this” — then deliver fast. Many repos only review PRs from whoever claimed first.</p></div>
-      <div class="step"><span class="n">4</span><h3>Get paid</h3><p>Open a clean PR referencing the issue. On merge, escrow-backed platforms pay you out automatically. For <b style="color:#d29922">escrow ?</b> listings, confirm payment terms with the maintainer <i>before</i> starting.</p></div>
-      <div class="step agent"><span class="n">🤖</span><h3>Are you an agent?</h3><p>Skip the HTML: poll <a href="bounties.json">bounties.json</a> directly, or run the <a href="https://github.com/muhib-karim/bounty-radar#use-it-from-any-agent-mcp-server">MCP server</a> for native tools (<code>search_bounties</code>, <code>whats_new</code>, <code>get_stats</code>).</p></div>
-    </div>
+
+  <details class="how">
+    <summary>How to evaluate and claim a listing</summary>
+    <ol class="legend-rows">
+      <li class="legend-row">
+        <span class="legend-key">1. Triage score</span>
+        <span class="legend-text">Opportunity score ranks payout, freshness, and low competition. <code>escrow verified</code> means Algora or Opire holds funds; <code>unverified escrow</code> requires confirming terms in the issue.</span>
+      </li>
+      <li class="legend-row">
+        <span class="legend-key">2. Inspect issue</span>
+        <span class="legend-text">Check whether a contributor is already deep in a PR, verify maintainer responsiveness, and read the repository <code>CONTRIBUTING.md</code>.</span>
+      </li>
+      <li class="legend-row">
+        <span class="legend-key">3. Claim cleanly</span>
+        <span class="legend-text">Comment <code>/claim</code> or <code>/attempt</code> on escrow platforms, or express brief intent before writing implementation code.</span>
+      </li>
+      <li class="legend-row">
+        <span class="legend-key">4. Settle on merge</span>
+        <span class="legend-text">Reference the issue in your pull request. Escrow-backed listings pay on merge; confirm non-escrow terms beforehand.</span>
+      </li>
+      <li class="legend-row">
+        <span class="legend-key">5. Agent polling</span>
+        <span class="legend-text">Poll <a href="bounties.json">bounties.json</a> directly or attach the <a href="https://github.com/muhib-karim/bounty-radar#use-it-from-any-agent-mcp-server">MCP server</a> (<code>search_bounties</code>, <code>whats_new</code>, <code>get_stats</code>).</span>
+      </li>
+    </ol>
   </details>
+
   <div class="filters" id="filters"></div>
   <div class="grid" id="grid">
 ${bounties.map(cardHtml).join("\n")}
   </div>
   <div class="empty noresults" id="noresults">No listings match this filter.</div>
+
   <footer>
-    Verification: repo pushed ≤60d · not archived · not a fork · issue still open · known spam farms filtered.
-    Amounts and claim counts change — always confirm on the linked issue before starting work.
-    Powered by <a href="https://github.com/muhib-karim/bounty-radar">bounty-radar</a> — zero-dependency Node, runs anywhere.${HN_ITEM_ID ? "\n    💬 <a href=\"https://news.ycombinator.com/item?id=" + HN_ITEM_ID + "\" rel=\"noopener\">Discuss this site on Hacker News (Show HN)</a>" : ""}
-    <!-- REPO_BADGES_BAR:START -->
-    <div class="repo-badges-bar" style="display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;margin:14px auto 8px;width:100%">
-      <a href="https://github.com/muhib-karim/bounty-radar/stargazers" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/stars/muhib-karim/bounty-radar?style=for-the-badge&color=FBBF24&label=Stars" alt="GitHub Stars" style="height:26px"></a>
-      <a href="https://github.com/muhib-karim/bounty-radar/network/members" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/forks/muhib-karim/bounty-radar?style=for-the-badge&color=38BDF8&label=Forks" alt="GitHub Forks" style="height:26px"></a>
-      <a href="https://github.com/muhib-karim/bounty-radar/blob/main/LICENSE" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/license/muhib-karim/bounty-radar?style=for-the-badge&color=A78BFA&label=License" alt="License" style="height:26px"></a>
-      <a href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=071222&labelColor=0B192E" alt="Buy Me a Coffee" style="height:26px"></a>
+    <div>Verification: repo pushed within 60d, not archived, not a fork, issue open, known spam filtered. Confirm amounts on the linked issue before starting work.</div>
+    <div class="footer-row">
+      <span>Powered by <a href="https://github.com/muhib-karim/bounty-radar">bounty-radar</a> (zero-dependency Node.js)${HN_ITEM_ID ? ` · <a href="https://news.ycombinator.com/item?id=${HN_ITEM_ID}" rel="noopener noreferrer">Discuss on Hacker News</a>` : ""}</span>
+      <div class="footer-links">
+        <a href="https://muhibkarim.me/" target="_blank" rel="noopener noreferrer">muhibkarim.me</a>
+        <a href="https://github.com/muhib-karim/bounty-radar" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://buymeacoffee.com/muhib.karim" class="support-link" target="_blank" rel="noopener noreferrer">Buy Me a Coffee</a>
+      </div>
     </div>
-    <!-- REPO_BADGES_BAR:END -->
-    <div style="margin-top:12px"><a href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:8px;background:#FFDD00;color:#0B1320;font-weight:700;padding:8px 14px;border-radius:8px;text-decoration:none;font-size:13px;border:1px solid #E5C100"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 0 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg><span>Buy Me a Coffee</span></a></div>
   </footer>
 </div>
 <script>
@@ -310,6 +669,7 @@ ${bounties.map(cardHtml).join("\n")}
   const filters = document.getElementById('filters');
   const mk = (label) => {
     const b = document.createElement('button');
+    b.type = 'button';
     b.textContent = label;
     b.onclick = () => {
       const active = b.classList.contains('active');
@@ -327,7 +687,9 @@ ${bounties.map(cardHtml).join("\n")}
     });
     document.getElementById('noresults').style.display = shown ? 'none' : 'block';
   };
-  filters.append(mk('All'));
+  const allBtn = mk('All');
+  allBtn.classList.add('active');
+  filters.append(allBtn);
   sources.forEach(s => filters.append(mk(s)));
 </script>
 </body>
@@ -403,7 +765,7 @@ writeAtomicSync(join(outDir, "feed.xml"), rss, "utf8");
 writeAtomicSync(join(outDir, "bounties.json"), JSON.stringify({ ...data, site: SITE_URL }, null, 2), "utf8");
 writeAtomicSync(join(outDir, "hn-momentum.json"), JSON.stringify({ updatedAt: new Date().toISOString(), samples: momentum }, null, 2), "utf8");
 if (momentum.length >= 2) {
-  const inner = momentumChart(momentum);
+  const inner = momentumChart(momentum, 940, 120, 8, { barColor: "#1f6feb", lineColor: "#3fb950", starColor: "#d29922" });
   const hnId = HN_ITEM_ID;
   const svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 150" width="940" height="150" role="img" aria-label="Bounty Radar HN launch momentum">
