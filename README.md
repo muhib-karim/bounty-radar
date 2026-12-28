@@ -23,12 +23,12 @@
 
 <p align="center">
   <a href="https://github.com/muhib-karim/bounty-radar/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/muhib-karim/bounty-radar/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/muhib-karim/bounty-radar/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/muhib-karim/bounty-radar"></a>
-  <img alt="Node.js 20 or newer" src="https://img.shields.io/badge/node-%3E%3D20-339933">
-  <a href="https://muhib-karim.github.io/bounty-radar/"><img alt="Live board" src="https://img.shields.io/badge/live-board-2ea44f"></a>
-  <a href="https://github.com/muhib-karim/bounty-radar/stargazers"><img src="https://img.shields.io/github/stars/muhib-karim/bounty-radar?style=for-the-badge&color=FBBF24&label=Stars" alt="GitHub Stars"></a>
-  <a href="https://github.com/muhib-karim/bounty-radar/network/members"><img src="https://img.shields.io/github/forks/muhib-karim/bounty-radar?style=for-the-badge&color=38BDF8&label=Forks" alt="GitHub Forks"></a>
-  <a href="https://buymeacoffee.com/muhib.karim"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=071222&labelColor=0B192E" alt="Buy Me a Coffee"></a>
+  <a href="https://github.com/muhib-karim/bounty-radar/blob/main/LICENSE"><img alt="License: MIT" src="docs/badge-license.svg"></a>
+  <img alt="Node.js 20 or newer" src="docs/badge-node.svg">
+  <a href="https://muhib-karim.github.io/bounty-radar/"><img alt="Live board" src="docs/badge-live.svg"></a>
+  <a href="https://github.com/muhib-karim/bounty-radar/stargazers"><img src="docs/badge-stars.svg" alt="GitHub Stars"></a>
+  <a href="https://github.com/muhib-karim/bounty-radar/network/members"><img src="docs/badge-forks.svg" alt="GitHub Forks"></a>
+  <a href="https://buymeacoffee.com/muhib.karim"><img src="docs/badge-buy-me-a-coffee.svg" alt="Buy Me a Coffee"></a>
 </p>
 
 
